@@ -197,6 +197,7 @@ class HubSyncClient:
                 self.code_version,
                 target_sha[:12],
             )
+            self.app.set_updating(True)
             self.releases_dir.mkdir(parents=True, exist_ok=True)
             dl_path = self.releases_dir / ".download.tar.gz"
             try:
@@ -208,6 +209,7 @@ class HubSyncClient:
                 ) as resp:
                     if resp.status != 200:
                         log.error("Package download failed: HTTP %d", resp.status)
+                        self.app.set_updating(False)
                         return False
                     with open(dl_path, "wb") as fh:
                         async for chunk in resp.content.iter_chunked(65536):
@@ -217,6 +219,7 @@ class HubSyncClient:
                 if actual_sha != target_sha:
                     log.error("Package SHA-256 mismatch: expected %s got %s", target_sha[:12], actual_sha[:12])
                     dl_path.unlink(missing_ok=True)
+                    self.app.set_updating(False)
                     return False
 
                 safe_ver = "".join(c if (c.isalnum() or c in ".-_") else "_" for c in (target_version or "pkg"))
@@ -272,14 +275,13 @@ class HubSyncClient:
                 self._prune_old_releases(keep={final_dir.name, Path(_read_text(self.prev_release_file)).name})
 
                 log.info("Activated release %s; restarting service to load new code", release_name)
-                self.app.show_toast(f"Updating to v{target_version}…", seconds=3.0)
-                await asyncio.sleep(0.5)
                 self.app.request_stop()
                 return True
             except Exception as exc:
                 self.last_error = f"update failed: {exc}"
                 log.error("Self-update failed (staying on %s): %s", self.code_version, exc)
                 dl_path.unlink(missing_ok=True)
+                self.app.set_updating(False)
                 return False
 
     def _prune_old_releases(self, keep: set[str]) -> None:

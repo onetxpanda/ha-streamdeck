@@ -106,6 +106,7 @@ class HADeckApp:
         self._flash_phase: bool = False
         self._has_blinking_key: bool = False
         self._connect_ring_idx: int = 0
+        self._updating: bool = False
         self._last_minute_str: str = ""
         self._was_live: bool = False
         self._last_render_ok_mono: float = time.monotonic()
@@ -632,10 +633,44 @@ class HADeckApp:
 
     _CLOCKWISE_RING = (0, 1, 2, 3, 7, 6, 5, 4)
 
+    def set_updating(self, active: bool) -> None:
+        val = bool(active)
+        if val != self._updating:
+            self._updating = val
+            if val and self.sleeping:
+                self.sleeping = False
+            self._invalidate_render_cache()
+            self._dirty.set()
+
     def _is_connecting(self) -> bool:
         if not self.ha or self.ha.is_live or self.ha.auth_error:
             return False
         return (self.ha.disconnect_reason or "") in ("starting", "reconnecting")
+
+    def _is_animating(self) -> bool:
+        return self._updating or self._is_connecting()
+
+    def _render_updating_screen(self) -> None:
+        """Green clockwise 30% circle race shown while downloading/activating a code update."""
+        if self.sleeping:
+            self.sleeping = False
+        self._night_mode_active = False
+        self._apply_brightness(max(50, self.brightness))
+
+        active_idx = self._CLOCKWISE_RING[self._connect_ring_idx % len(self._CLOCKWISE_RING)]
+        cards = [
+            KeySpec(circle_color="#22c55e", circle_frac=0.30, bg_color="#000000") if i == active_idx else KeySpec()
+            for i in range(8)
+        ]
+        bar = InfobarSpec(center="Updating…", severity="ok", page_index=0, page_count=1)
+        self._has_blinking_key = False
+
+        for idx, spec in enumerate(cards):
+            self._push_key(idx, spec)
+        self._push_infobar(bar)
+        r, g, b = severity_led_rgb("ok", False)
+        self._push_led(0, r, g, b)
+        self._push_led(1, r, g, b)
 
     def _render_offline_screen(self) -> None:
         """Offline screen shown whenever HA link is missing, unauthenticated, or stale.
@@ -733,6 +768,11 @@ class HADeckApp:
 
     def render_all(self) -> None:
         if not self.driver.connected:
+            return
+
+        if self._updating:
+            self._render_updating_screen()
+            self._last_render_ok_mono = time.monotonic()
             return
 
         live = bool(self.ha and self.ha.is_live)
@@ -1266,7 +1306,7 @@ class HADeckApp:
         last_wd = 0.0
         was_toast = False
         while not self._stop.is_set():
-            await asyncio.sleep(0.08 if self._is_connecting() else 0.75)
+            await asyncio.sleep(0.08 if self._is_animating() else 0.75)
             now_m = time.monotonic()
 
             # Pet systemd watchdog every ~4s only if render loop is not stuck
@@ -1279,6 +1319,12 @@ class HADeckApp:
                     self.driver.set_brightness(0 if self.sleeping else self.brightness)
                     self._invalidate_render_cache()
                     self._dirty.set()
+                continue
+
+            # Advance green circle race while updating (takes priority over HA offline state)
+            if self._updating:
+                self._connect_ring_idx = (self._connect_ring_idx + 1) % len(self._CLOCKWISE_RING)
+                self._dirty.set()
                 continue
 
             # Detect transition to stale immediately (even before TCP finishes timing out)
@@ -1362,7 +1408,7 @@ class HADeckApp:
                 self._last_render_ok_mono = time.monotonic()
                 continue
             self._dirty.clear()
-            if not self._is_connecting():
+            if not self._is_animating():
                 await asyncio.sleep(0.05)
                 self._dirty.clear()
             try:
@@ -1430,8 +1476,8 @@ class HADeckApp:
         await asyncio.gather(*tasks, return_exceptions=True)
         if self.http_server:
             await self.http_server.stop()
-        # Paint explicit OFFLINE/STALE screen before releasing USB so stale data never lingers
-        if self.driver.connected:
+        # Paint explicit offline screen on normal stop, but keep the green Updating screen across self-update restarts
+        if self.driver.connected and not self._updating:
             paint_offline_screen(self.driver, self.renderer, reason="Service stopped", brightness=self.brightness)
         self.driver.disconnect(blank=False)
 
