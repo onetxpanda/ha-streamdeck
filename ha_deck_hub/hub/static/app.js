@@ -1848,8 +1848,8 @@
       return `<tr>
         <td><b>${esc(a.name)}</b><div class="mut" style="font-size:11.5px">${esc(a.hostname || a.id)} · ${esc(a.ip || '—')}</div></td>
         <td><select class="agent-deck" data-aid="${esc(a.id)}">${ov.decks.map(dk => `<option value="${esc(dk.id)}" ${dk.id === a.deck_id ? 'selected' : ''}>${esc(dk.id)}</option>`).join('')}</select></td>
-        <td>${h.deck_connected ? '<span class="pill ok">Neo OK</span>' : '<span class="pill bad">No USB</span>'}</td>
-        <td>${h.ha_live ? `<span class="pill ok">Live (${h.ha_entities ?? '?'})</span>` : `<span class="pill warn">${esc(h.ha_disconnect_reason || 'Offline')}</span>`}</td>
+        <td>${h.deck_connected ? '<span class="pill ok">Connected</span>' : '<span class="pill bad">Disconnected</span>'}</td>
+        <td>${h.ha_live ? '<span class="pill ok">OK</span>' : `<span class="pill warn">${esc(h.ha_disconnect_reason || 'Offline')}</span>`}</td>
         <td><span class="pill ${pkgMatch ? 'ok' : 'warn'}">v${esc(a.code_version || '?')}</span></td>
         <td><span class="pill ${cfgMatch ? 'ok' : 'warn'}">${cfgMatch ? 'Synced' : 'Out of sync'}</span></td>
         <td>
