@@ -58,6 +58,8 @@
   };
 
   let previewTimer = null;
+  let dumpTimer = null;
+  let dumpSeq = 0;
 
   async function api(path, opts = {}) {
     const res = await fetch(path, {
@@ -627,14 +629,26 @@
     syncParsedToYaml();
   }
 
-  async function syncParsedToYaml() {
-    try {
-      const res = await api('api/yaml/dump', { body: { config: state.parsed } });
+  async function flushParsedToYaml() {
+    clearTimeout(dumpTimer);
+    const seq = ++dumpSeq;
+    const res = await api('api/yaml/dump', { body: { config: state.parsed } });
+    if (seq === dumpSeq) {
       state.yaml = res.yaml;
       $('yamlArea').value = state.yaml;
-      setDirty(true);
-      schedulePreview();
-    } catch (e) { showErr(e.message); }
+    }
+    return state.yaml;
+  }
+
+  function syncParsedToYaml() {
+    setDirty(true);
+    clearTimeout(dumpTimer);
+    dumpTimer = setTimeout(async () => {
+      try {
+        await flushParsedToYaml();
+        schedulePreview();
+      } catch (e) { showErr(e.message); }
+    }, 100);
   }
 
   async function parseCurrentYamlAndRender() {
@@ -1690,6 +1704,8 @@
     const rerender = () => renderInspector();
     const nightIsTpl = !d.night_mode_when && isTpl(d.night_mode);
     const nightEnabled = Boolean(d.night_mode_when);
+    const isNightNow = Boolean(state.preview?.night_mode_evaluated && !state.preview?.crit_breakout);
+    const activeBadge = '<span class="pill ok" style="margin-left:6px; padding:1px 6px; font-size:10px">Active</span>';
 
     panel.innerHTML = `
       <div class="insp-head">
@@ -1702,8 +1718,8 @@
         <div class="prop-group">
           <div class="group-label"><span>Brightness</span></div>
           <div class="prop-list">
-            <div class="prop-row"><div class="prop-key">Day · <b id="vBri">${esc(d.brightness ?? 80)}%</b></div><div class="prop-val"><input id="sBri" type="range" min="5" max="100" value="${esc(d.brightness ?? 80)}" style="width:100%"></div></div>
-            <div class="prop-row"><div class="prop-key">Night · <b id="vNBri">${esc(d.night_brightness ?? 12)}%</b></div><div class="prop-val"><input id="sNBri" type="range" min="1" max="100" value="${esc(d.night_brightness ?? 12)}" style="width:100%"></div></div>
+            <div class="prop-row"><div class="prop-key">Day · <b id="vBri">${esc(d.brightness ?? 80)}%</b>${!isNightNow ? activeBadge : ''}</div><div class="prop-val"><input id="sBri" type="range" min="5" max="100" value="${esc(d.brightness ?? 80)}" style="width:100%"></div></div>
+            <div class="prop-row"><div class="prop-key">Night · <b id="vNBri">${esc(d.night_brightness ?? 12)}%</b>${isNightNow ? activeBadge : ''}</div><div class="prop-val"><input id="sNBri" type="range" min="1" max="100" value="${esc(d.night_brightness ?? 12)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Night Touch Wake · <b id="vWBri">${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}%</b></div><div class="prop-val"><input id="sWBri" type="range" min="5" max="100" value="${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Critical Alert · <b id="vCBri">${esc(d.crit_brightness ?? 75)}%</b></div><div class="prop-val"><input id="sCBri" type="range" min="10" max="100" value="${esc(d.crit_brightness ?? 75)}" style="width:100%"></div></div>
           </div>
@@ -1811,13 +1827,18 @@
   }
 
   async function saveDeck() {
-    if (state.activeTab === 'yaml') state.yaml = $('yamlArea').value;
     const btn = $('btnSave');
     btn.disabled = true;
     btn.textContent = 'Saving…';
     try {
+      if (state.activeTab === 'yaml') {
+        state.yaml = $('yamlArea').value;
+      } else if (state.parsed) {
+        await flushParsedToYaml();
+      }
       const saved = await api(`api/decks/${encodeURIComponent(state.deckId)}`, { method: 'PUT', body: { yaml: state.yaml } });
       state.yaml = saved.yaml; state.parsed = saved.parsed; state.savedHash = saved.config_hash; state.history = saved.history || [];
+      $('yamlArea').value = state.yaml;
       setDirty(false); showErr('');
       const synced = saved.synced_agents ?? 0;
       const pushed = saved.pushed_agents ?? 0;
@@ -1826,6 +1847,7 @@
         ? (synced >= pushed ? `Saved & synced to ${synced} device${synced > 1 ? 's' : ''}${sec}` : `Saved · pushed to ${pushed} (${synced} confirmed)`)
         : `Saved ${saved.id}.yaml`);
       await Promise.all([loadOverview(), refreshPreview()]);
+      if (state.activeTab === 'visual') renderInspector();
     } catch (e) { showErr(e.message); toast(`Save failed: ${e.message}`); }
     finally {
       btn.disabled = false;
