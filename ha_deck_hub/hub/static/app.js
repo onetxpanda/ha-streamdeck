@@ -903,14 +903,16 @@
               </div>
             </div>
           `}
-          <div class="prop-row">
-            <div class="prop-key">Blink</div>
-            <div class="prop-val">
-              <label class="row" style="gap:6px; cursor:pointer; font-size:12.5px">
-                <input type="checkbox" id="chkBlink" ${k.blink ? 'checked' : ''}> Flash key when in default state
-              </label>
+          ${(k.summary_entity || (k.severity || 'off').toLowerCase() === 'crit') ? `
+            <div class="prop-row">
+              <div class="prop-key">Alert Flash</div>
+              <div class="prop-val">
+                <label class="row" style="gap:6px; cursor:pointer; font-size:12.5px">
+                  <input type="checkbox" id="chkBlink" ${k.blink !== false && (k.blink || k.summary_entity) ? 'checked' : ''}> Flash key when critical
+                </label>
+              </div>
             </div>
-          </div>
+          ` : ''}
         </div>
       </div>
 
@@ -1001,7 +1003,7 @@
     if ($('btnPickMainIcon')) $('btnPickMainIcon').onclick = () => openIconPicker(k.icon, (ic) => { if (ic) k.icon = ic; else delete k.icon; setKeyObj(idx, k); rerender(); });
     if ($('btnClearMainIcon')) $('btnClearMainIcon').onclick = () => { delete k.icon; setKeyObj(idx, k); rerender(); };
     $('mainSevBar')?.querySelectorAll('.sdot').forEach(b => b.onclick = () => { k.severity = b.dataset.sev; setKeyObj(idx, k); rerender(); });
-    $('chkBlink').onchange = (e) => { k.blink = e.target.checked; setKeyObj(idx, k); };
+    if ($('chkBlink')) $('chkBlink').onchange = (e) => { k.blink = e.target.checked; setKeyObj(idx, k); };
 
     $('selValMode').onchange = (e) => {
       const m = e.target.value;
@@ -1079,10 +1081,12 @@
                   </div>
                 </div>
                 <div class="prop-row"><div class="prop-key">Tap Message</div><div class="prop-val"><input data-rtap="${ri}" value="${esc(r.tap_message || '')}" placeholder="Shown on lower display when key is tapped"></div></div>
-                <div class="prop-row">
-                  <div class="prop-key">Blink</div>
-                  <div class="prop-val"><label class="row" style="gap:6px; cursor:pointer"><input type="checkbox" data-rblink="${ri}" ${r.blink ? 'checked' : ''}> Flash key when this rule matches</label></div>
-                </div>
+                ${sev === 'crit' ? `
+                  <div class="prop-row">
+                    <div class="prop-key">Alert Flash</div>
+                    <div class="prop-val"><label class="row" style="gap:6px; cursor:pointer"><input type="checkbox" data-rblink="${ri}" ${r.blink ? 'checked' : ''}> Flash critical alert</label></div>
+                  </div>
+                ` : ''}
               </div>
             </div>
           </div>` : ''}
@@ -1129,7 +1133,8 @@
         const clr = panel.querySelector(`[data-rclricon="${ri}"]`);
         if (clr) clr.onclick = () => { delete r.icon; setKeyObj(idx, k); rerender(); };
         panel.querySelector(`[data-rtap="${ri}"]`).oninput = (e) => { if (e.target.value) r.tap_message = e.target.value; else delete r.tap_message; setKeyObj(idx, k); };
-        panel.querySelector(`[data-rblink="${ri}"]`).onchange = (e) => { r.blink = e.target.checked; setKeyObj(idx, k); };
+        const rblk = panel.querySelector(`[data-rblink="${ri}"]`);
+        if (rblk) rblk.onchange = (e) => { r.blink = e.target.checked; setKeyObj(idx, k); };
       }
     }
   }
