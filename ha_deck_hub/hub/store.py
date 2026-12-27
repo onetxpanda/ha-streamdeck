@@ -29,7 +29,10 @@ deck:
   jpeg_quality: 92
   hold_ms: 650
   sleep_timeout_seconds: 0
-  night_mode: "{{ is_state('sun.sun', 'below_horizon') }}"
+  night_mode_when:
+    entity: sun.sun
+    op: eq
+    value: below_horizon
 
 http_api:
   enabled: true

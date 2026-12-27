@@ -1,4 +1,4 @@
-"""Lightweight Home Assistant / Supervisor bridge for live preview rendering & entity autocomplete."""
+"""Lightweight Home Assistant / Supervisor bridge for live preview rendering & entity/service pickers."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ log = logging.getLogger("ha_deck.hub.ha")
 
 
 class SupervisorHABridge:
-    """Reads live HA entity states & host network address using SUPERVISOR_TOKEN."""
+    """Reads live HA entity states, services, and host network address using SUPERVISOR_TOKEN."""
 
     def __init__(self) -> None:
         self.token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
@@ -21,6 +21,8 @@ class SupervisorHABridge:
         self.supervisor_url = "http://supervisor"
         self._states_cache: dict[str, dict[str, Any]] = {}
         self._states_ts: float = 0.0
+        self._services_cache: list[dict[str, Any]] = []
+        self._services_ts: float = 0.0
         self._host_ip: str | None = None
 
     @property
@@ -46,6 +48,37 @@ class SupervisorHABridge:
         except Exception as exc:
             log.warning("Failed to fetch HA states via Supervisor API: %s", exc)
         return self._states_cache
+
+    async def get_services(self, max_age_s: float = 60.0) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if self._services_cache and (now - self._services_ts) < max_age_s:
+            return self._services_cache
+        if not self.token:
+            return self._services_cache
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+                async with session.get(f"{self.core_url}/api/services", headers=self._headers()) as resp:
+                    if resp.status == 200:
+                        raw = await resp.json()
+                        flat: list[dict[str, Any]] = []
+                        for dom_obj in raw or []:
+                            dom = dom_obj.get("domain") or ""
+                            svcs = dom_obj.get("services") or {}
+                            for svc_name, meta in svcs.items():
+                                fields = list((meta.get("fields") or {}).keys()) if isinstance(meta, dict) else []
+                                flat.append({
+                                    "service": f"{dom}.{svc_name}",
+                                    "domain": dom,
+                                    "name": str((meta or {}).get("name") or svc_name),
+                                    "description": str((meta or {}).get("description") or "")[:120],
+                                    "fields": fields[:12],
+                                })
+                        flat.sort(key=lambda x: x["service"])
+                        self._services_cache = flat
+                        self._services_ts = now
+        except Exception as exc:
+            log.warning("Failed to fetch HA services via Supervisor API: %s", exc)
+        return self._services_cache
 
     async def host_ip(self) -> str:
         if self._host_ip:

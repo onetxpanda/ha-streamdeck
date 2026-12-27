@@ -81,6 +81,7 @@ class HADeckHub:
         app.router.add_post("/api/yaml/parse", self._api_yaml_parse)
         app.router.add_post("/api/preview", self._api_preview)
         app.router.add_get("/api/ha/entities", self._api_ha_entities)
+        app.router.add_get("/api/ha/services", self._api_ha_services)
         app.router.add_get("/api/mdi/search", self._api_mdi_search)
         app.router.add_get("/api/mdi/icon", self._api_mdi_icon)
         app.router.add_post("/api/agents/pair", self._api_create_pair)
@@ -220,15 +221,34 @@ class HADeckHub:
 
     async def _api_ha_entities(self, request: web.Request) -> web.Response:
         q = (request.query.get("q") or "").strip().lower()
+        domain_filter = (request.query.get("domain") or "").strip().lower()
         states = await self.ha.get_states(max_age_s=5.0)
         items = []
         for eid, st in states.items():
-            fn = str((st.get("attributes") or {}).get("friendly_name") or "")
+            dom = eid.split(".", 1)[0]
+            if domain_filter and dom != domain_filter:
+                continue
+            attrs = st.get("attributes") or {}
+            fn = str(attrs.get("friendly_name") or "")
             if q and q not in eid.lower() and q not in fn.lower():
                 continue
-            items.append({"entity_id": eid, "name": fn, "state": st.get("state")})
+            attr_keys = [
+                k for k in attrs.keys()
+                if k not in ("friendly_name", "icon", "entity_picture", "supported_features", "attribution")
+            ][:20]
+            items.append({
+                "entity_id": eid,
+                "domain": dom,
+                "name": fn,
+                "state": str(st.get("state") if st.get("state") is not None else ""),
+                "attrs": attr_keys,
+            })
         items.sort(key=lambda x: x["entity_id"])
-        return web.json_response({"entities": items[:150], "total": len(states)})
+        return web.json_response({"entities": items, "total": len(states)})
+
+    async def _api_ha_services(self, request: web.Request) -> web.Response:
+        services = await self.ha.get_services()
+        return web.json_response({"services": services, "total": len(services)})
 
     async def _api_mdi_search(self, request: web.Request) -> web.Response:
         q = request.query.get("q") or ""

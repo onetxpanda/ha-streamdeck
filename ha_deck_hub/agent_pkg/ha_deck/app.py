@@ -16,6 +16,12 @@ import aiohttp
 import yaml
 
 from .deck_driver import NeoDriver
+from .declarative import (
+    parse_summary_entity,
+    resolve_infobar_fields,
+    resolve_key_fields,
+    resolve_night_mode,
+)
 from .failsafe import paint_offline_screen
 from .ha_client import HomeAssistantClient
 from .http_api import DeckHTTPServer
@@ -519,30 +525,23 @@ class HADeckApp:
         if not key_cfg:
             return KeySpec()
 
-        title = str(self.engine.render(key_cfg.get("title", ""), ctx))
-        value = str(self.engine.render(key_cfg.get("value", ""), ctx))
-        subtitle = str(self.engine.render(key_cfg.get("subtitle", ""), ctx))
-        icon = str(self.engine.render(key_cfg.get("icon", ""), ctx)).strip()
-        icon_size = int(key_cfg.get("icon_size", 58))
-        sub_icon = str(self.engine.render(key_cfg.get("sub_icon", ""), ctx)).strip()
-        sub_icon_color = str(self.engine.render(key_cfg.get("sub_icon_color", ""), ctx)).strip() or None
-        sub_icon_size = int(key_cfg.get("sub_icon_size", 0))
-        sub_icons: list[tuple[str, str | None]] | None = None
-        if isinstance(key_cfg.get("sub_icons"), list):
-            parsed: list[tuple[str, str | None]] = []
-            for item in key_cfg["sub_icons"]:
-                if isinstance(item, dict):
-                    ic = str(self.engine.render(item.get("icon", ""), ctx)).strip()
-                    col = str(self.engine.render(item.get("color", ""), ctx)).strip() or None
-                    if ic:
-                        parsed.append((ic, col))
-            if parsed:
-                sub_icons = parsed
-        sev_raw = self.engine.render(key_cfg.get("severity", "off"), ctx)
-        severity = normalize_severity(sev_raw, default="off")
-        bg_color = self.engine.render(key_cfg.get("bg_color"), ctx) if key_cfg.get("bg_color") else None
-        fg_color = self.engine.render(key_cfg.get("fg_color"), ctx) if key_cfg.get("fg_color") else None
-        accent_color = self.engine.render(key_cfg.get("accent_color"), ctx) if key_cfg.get("accent_color") else None
+        states_map = self.ha.states if self.ha else {}
+        resolved = resolve_key_fields(key_cfg, states_map, self.engine, ctx)
+        title = resolved["title"]
+        value = resolved["value"]
+        subtitle = resolved["subtitle"]
+        icon = resolved["icon"]
+        icon_size = resolved["icon_size"]
+        sub_icon = resolved["sub_icon"]
+        sub_icon_color = resolved["sub_icon_color"]
+        sub_icon_size = resolved["sub_icon_size"]
+        sub_icons = resolved["sub_icons"]
+        severity = resolved["severity"]
+        bg_color = resolved["bg_color"]
+        fg_color = resolved["fg_color"]
+        accent_color = resolved["accent_color"]
+        prog_val = resolved["progress"]
+        blink = resolved["blink"]
 
         # Highlight the currently selected key during interactive climate adjustment
         if (
@@ -553,17 +552,6 @@ class HADeckApp:
         ):
             accent_color = "#ffffff"
 
-        prog_val: int | None = None
-        if key_cfg.get("progress") is not None:
-            raw_prog = self.engine.render(key_cfg.get("progress"), ctx)
-            try:
-                p = int(round(float(raw_prog)))
-                if 0 <= p <= 100:
-                    prog_val = p
-            except (TypeError, ValueError):
-                prog_val = None
-
-        blink = bool(key_cfg.get("blink", severity == "crit"))
         img_bytes: bytes | None = None
         slot_key = f"{page_idx}:{key_idx}"
 
@@ -795,12 +783,12 @@ class HADeckApp:
             )
         else:
             bar_cfg = page.get("infobar") or self.config.get("infobar") or {}
-            bar_sev = normalize_severity(self.engine.render(bar_cfg.get("severity", "off"), ctx), default="off")
+            bar_res = resolve_infobar_fields(bar_cfg, self.ha.states if self.ha else {}, self.engine, ctx)
             bar_spec = InfobarSpec(
-                left=str(self.engine.render(bar_cfg.get("left", ""), ctx)),
-                center=str(self.engine.render(bar_cfg.get("center", ""), ctx)),
-                right=str(self.engine.render(bar_cfg.get("right", ""), ctx)),
-                severity=bar_sev,
+                left=bar_res["left"],
+                center=bar_res["center"],
+                right=bar_res["right"],
+                severity=bar_res["severity"],
                 page_index=self.page_index,
                 page_count=len(pages),
                 page_name=str(page.get("name", "")),
@@ -813,7 +801,7 @@ class HADeckApp:
 
         # Night/evening brightness + dark-adapted palette (crit alerts break out to full brightness)
         now_m = time.monotonic()
-        want_night = self._is_truthy(self.engine.render(deck_cfg.get("night_mode", False), ctx)) if deck_cfg.get("night_mode") else False
+        want_night = resolve_night_mode(deck_cfg, self.ha.states if self.ha else {}, self.engine, ctx)
         want_evening = self._is_truthy(self.engine.render(deck_cfg.get("evening_mode", False), ctx)) if deck_cfg.get("evening_mode") else False
         night_woken = now_m < self._night_wake_until or adjust_active
 
@@ -1078,12 +1066,29 @@ class HADeckApp:
                     self.show_toast(msg if ok else f"Failed: {svc}", toast_sec)
             elif kind == "deck.set_page":
                 self.set_page(act.get("page", 0))
+            elif kind == "deck.page":
+                pg_target = str(act.get("page", "next")).strip().lower()
+                if pg_target == "next":
+                    self.next_page()
+                elif pg_target == "prev":
+                    self.prev_page()
+                else:
+                    self.set_page(act.get("page", 0))
             elif kind == "deck.next_page":
                 self.next_page()
             elif kind == "deck.prev_page":
                 self.prev_page()
             elif kind == "deck.toast":
-                msg = str(self.engine.render(act.get("message", ""), ctx))
+                if act.get("from_summary_entity") and self.ha:
+                    _, _, msg = parse_summary_entity(str(act["from_summary_entity"]), self.ha.states)
+                elif act.get("from_entity") and self.ha:
+                    st_obj = self.ha.states.get(str(act["from_entity"])) or {}
+                    attr = act.get("from_attribute")
+                    raw_v = (st_obj.get("attributes") or {}).get(attr) if attr else st_obj.get("state")
+                    prefix = str(act.get("prefix") or "")
+                    msg = f"{prefix}{raw_v}" if raw_v is not None else ""
+                else:
+                    msg = str(self.engine.render(act.get("message", ""), ctx))
                 if msg:
                     self.show_toast(msg, float(act.get("seconds", 4.5)))
             elif kind == "deck.cycle_brightness":

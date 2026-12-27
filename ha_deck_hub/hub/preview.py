@@ -15,6 +15,7 @@ AGENT_PKG_DIR = Path(__file__).resolve().parent.parent / "agent_pkg"
 if str(AGENT_PKG_DIR) not in sys.path:
     sys.path.insert(0, str(AGENT_PKG_DIR))
 
+from ha_deck.declarative import resolve_infobar_fields, resolve_key_fields, resolve_night_mode
 from ha_deck.renderer import InfobarSpec, KeySpec, NeoRenderer, parse_hex_color, severity_led_rgb
 from ha_deck.rules import TemplateEngine, normalize_severity
 
@@ -112,73 +113,39 @@ class DeckPreviewer:
                 key_specs.append((idx, False, KeySpec(), {}))
                 continue
 
-            sev = normalize_severity(self._eval_str(kcfg.get("severity", "off"), ctx, "off"), default="off")
-            if sev == "crit":
+            res = resolve_key_fields(kcfg, ha_states, self.engine, ctx)
+            if res["severity"] == "crit":
                 any_crit = True
-            icon = self._eval_str(kcfg.get("icon", ""), ctx).strip()
-            icon_size = int(kcfg.get("icon_size", 58))
-            val = self._eval_str(kcfg.get("value", ""), ctx).strip()
-            title = self._eval_str(kcfg.get("title", ""), ctx).strip()
-            sub = self._eval_str(kcfg.get("subtitle", ""), ctx).strip()
-            sub_icon = self._eval_str(kcfg.get("sub_icon", ""), ctx).strip()
-            sub_icon_color = self._eval_str(kcfg.get("sub_icon_color", ""), ctx).strip() or None
-            sub_icon_size = int(kcfg.get("sub_icon_size", 0))
-            blink = self._is_truthy(self.engine.render(kcfg.get("blink", sev == "crit"), ctx))
-            bg = self._eval_str(kcfg.get("bg_color"), ctx).strip() or None if kcfg.get("bg_color") else None
-            fg = self._eval_str(kcfg.get("fg_color"), ctx).strip() or None if kcfg.get("fg_color") else None
-            accent = self._eval_str(kcfg.get("accent_color"), ctx).strip() or None if kcfg.get("accent_color") else None
-
-            prog_val: int | None = None
-            if kcfg.get("progress") is not None:
-                try:
-                    p = int(round(float(self._eval_str(kcfg.get("progress"), ctx))))
-                    if 0 <= p <= 100:
-                        prog_val = p
-                except (TypeError, ValueError):
-                    prog_val = None
-
-            sub_icons_out: list[tuple[str, str | None]] | None = None
-            raw_subs = kcfg.get("sub_icons")
-            if isinstance(raw_subs, list):
-                parsed: list[tuple[str, str | None]] = []
-                for item in raw_subs:
-                    if isinstance(item, dict):
-                        si = self._eval_str(item.get("icon", ""), ctx).strip()
-                        sc = self._eval_str(item.get("color", ""), ctx).strip() or None
-                        if si:
-                            parsed.append((si, sc))
-                if parsed:
-                    sub_icons_out = parsed
 
             spec = KeySpec(
-                title=title,
-                value=val,
-                subtitle=sub,
-                icon=icon,
-                icon_size=icon_size,
-                sub_icon=sub_icon,
-                sub_icon_color=sub_icon_color,
-                sub_icon_size=sub_icon_size,
-                sub_icons=sub_icons_out,
-                severity=sev,
-                bg_color=bg,
-                fg_color=fg,
-                accent_color=accent,
-                progress=prog_val,
-                blink=blink,
+                title=res["title"],
+                value=res["value"],
+                subtitle=res["subtitle"],
+                icon=res["icon"],
+                icon_size=res["icon_size"],
+                sub_icon=res["sub_icon"],
+                sub_icon_color=res["sub_icon_color"],
+                sub_icon_size=res["sub_icon_size"],
+                sub_icons=res["sub_icons"],
+                severity=res["severity"],
+                bg_color=res["bg_color"],
+                fg_color=res["fg_color"],
+                accent_color=res["accent_color"],
+                progress=res["progress"],
+                blink=res["blink"],
             )
             key_specs.append((
                 idx,
                 True,
                 spec,
                 {
-                    "icon": icon,
-                    "value": val,
-                    "title": title,
-                    "subtitle": sub,
-                    "severity": sev,
-                    "blink": blink,
-                    "sub_icons": len(sub_icons_out or []),
+                    "icon": res["icon"],
+                    "value": res["value"],
+                    "title": res["title"],
+                    "subtitle": res["subtitle"],
+                    "severity": res["severity"],
+                    "blink": res["blink"],
+                    "sub_icons": len(res["sub_icons"] or []),
                 },
             ))
 
@@ -186,12 +153,13 @@ class DeckPreviewer:
         bar_cfg = page.get("infobar") or cfg.get("infobar") or {}
         if not isinstance(bar_cfg, dict):
             bar_cfg = {}
-        bar_sev = normalize_severity(self._eval_str(bar_cfg.get("severity", "off"), ctx, "off"), default="off")
+        bar_res = resolve_infobar_fields(bar_cfg, ha_states, self.engine, ctx)
+        bar_sev = bar_res["severity"]
         if bar_sev == "crit":
             any_crit = True
-        bar_center = self._eval_str(bar_cfg.get("center", ""), ctx).strip()
-        bar_left = self._eval_str(bar_cfg.get("left", ""), ctx).strip()
-        bar_right = self._eval_str(bar_cfg.get("right", ""), ctx).strip()
+        bar_center = bar_res["center"]
+        bar_left = bar_res["left"]
+        bar_right = bar_res["right"]
         bar_spec = InfobarSpec(
             left=bar_left,
             center=bar_center,
@@ -203,8 +171,7 @@ class DeckPreviewer:
         )
 
         # Evaluate night mode (crit breaks out unless explicitly overridden in UI toggle)
-        night_expr = deck_cfg.get("night_mode")
-        eval_night = self._is_truthy(self.engine.render(night_expr, ctx)) if night_expr else False
+        eval_night = resolve_night_mode(deck_cfg, ha_states, self.engine, ctx)
         effective_night = bool(eval_night and not any_crit) if night_mode_override is None else bool(night_mode_override)
 
         keys_out: list[dict[str, Any]] = []
