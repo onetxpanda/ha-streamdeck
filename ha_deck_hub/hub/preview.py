@@ -44,7 +44,7 @@ class DeckPreviewer:
         return [f"mdi:{n}" for n in (prefix + substr)[:limit]]
 
     def render_icon_png(self, icon_name: str, color: str = "#e2e8f0", size: int = 48) -> bytes:
-        spec = KeySpec(icon=icon_name, severity="off", color=color)
+        spec = KeySpec(icon=icon_name, severity="off", fg_color=color)
         img = self.renderer.render_key(spec).resize((size, size))
         buf = io.BytesIO()
         img.save(buf, format="PNG")
@@ -61,6 +61,12 @@ class DeckPreviewer:
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    def _eval_str(self, val: Any, ctx: dict[str, Any], default: str = "") -> str:
+        if val is None:
+            return default
+        out = self.engine.render(val, ctx)
+        return default if out is None else str(out)
 
     def render(
         self,
@@ -85,94 +91,108 @@ class DeckPreviewer:
         keys_cfg = page.get("keys") if isinstance(page.get("keys"), dict) else {}
         deck_cfg = cfg.get("deck") if isinstance(cfg.get("deck"), dict) else {}
 
-        ctx = {
-            "states": ha_states,
-            "page_index": page_idx,
-            "page_name": str(page.get("name", f"Page {page_idx + 1}")),
-            "page_count": len(pages),
-            "brightness": int(deck_cfg.get("brightness", 80)),
-            "ambient_lux": None,
-            "ha_connected": True,
-            "ha_live": True,
-        }
+        ctx = self.engine.make_context(
+            ha_states,
+            extra={
+                "page_index": page_idx,
+                "page_name": str(page.get("name", f"Page {page_idx + 1}")),
+                "page_count": len(pages),
+                "brightness": int(deck_cfg.get("brightness", 80)),
+                "ambient_lux": None,
+                "ha_connected": True,
+                "ha_live": True,
+            },
+        )
 
-        # Evaluate night mode
-        night_expr = deck_cfg.get("night_mode")
-        eval_night = self._is_truthy(self.engine.render_str(night_expr, ctx)) if night_expr is not None else False
-        night_mode = eval_night if night_mode_override is None else bool(night_mode_override)
-
-        # Evaluate 8 keys
-        keys_out: list[dict[str, Any]] = []
+        # Evaluate 8 keys first so we know if any crit breaks out of night mode
+        key_specs: list[tuple[int, bool, KeySpec, dict[str, Any]]] = []
         any_crit = False
         for idx in range(8):
             kcfg = keys_cfg.get(idx) if idx in keys_cfg else keys_cfg.get(str(idx))
             if not isinstance(kcfg, dict):
-                spec = KeySpec()
-                img = self.renderer.render_key(spec, night_mode=night_mode)
-                keys_out.append({
-                    "index": idx,
-                    "configured": False,
-                    "image": self._png_b64(img),
-                    "evaluated": {},
-                })
+                key_specs.append((idx, False, KeySpec(), {}))
                 continue
 
-            sev = normalize_severity(self.engine.render_str(kcfg.get("severity", "info"), ctx))
+            sev = normalize_severity(self._eval_str(kcfg.get("severity", "off"), ctx, "off"), default="off")
             if sev == "crit":
                 any_crit = True
-            icon = self.engine.render_str(kcfg.get("icon"), ctx).strip()
-            val = self.engine.render_str(kcfg.get("value"), ctx).strip()
-            title = self.engine.render_str(kcfg.get("title"), ctx).strip()
-            sub = self.engine.render_str(kcfg.get("subtitle"), ctx).strip()
-            blink = self.engine.render_bool(kcfg.get("blink", False), ctx)
-            bg = parse_hex_color(self.engine.render_str(kcfg.get("bg_color"), ctx))
-            accent = parse_hex_color(self.engine.render_str(kcfg.get("accent_color"), ctx))
+            icon = self._eval_str(kcfg.get("icon", ""), ctx).strip()
+            icon_size = int(kcfg.get("icon_size", 58))
+            val = self._eval_str(kcfg.get("value", ""), ctx).strip()
+            title = self._eval_str(kcfg.get("title", ""), ctx).strip()
+            sub = self._eval_str(kcfg.get("subtitle", ""), ctx).strip()
+            sub_icon = self._eval_str(kcfg.get("sub_icon", ""), ctx).strip()
+            sub_icon_color = self._eval_str(kcfg.get("sub_icon_color", ""), ctx).strip() or None
+            sub_icon_size = int(kcfg.get("sub_icon_size", 0))
+            blink = self._is_truthy(self.engine.render(kcfg.get("blink", sev == "crit"), ctx))
+            bg = self._eval_str(kcfg.get("bg_color"), ctx).strip() or None if kcfg.get("bg_color") else None
+            fg = self._eval_str(kcfg.get("fg_color"), ctx).strip() or None if kcfg.get("fg_color") else None
+            accent = self._eval_str(kcfg.get("accent_color"), ctx).strip() or None if kcfg.get("accent_color") else None
 
-            sub_icons_out: list[tuple[str, tuple[int, int, int]]] = []
+            prog_val: int | None = None
+            if kcfg.get("progress") is not None:
+                try:
+                    p = int(round(float(self._eval_str(kcfg.get("progress"), ctx))))
+                    if 0 <= p <= 100:
+                        prog_val = p
+                except (TypeError, ValueError):
+                    prog_val = None
+
+            sub_icons_out: list[tuple[str, str | None]] | None = None
             raw_subs = kcfg.get("sub_icons")
             if isinstance(raw_subs, list):
+                parsed: list[tuple[str, str | None]] = []
                 for item in raw_subs:
                     if isinstance(item, dict):
-                        si = self.engine.render_str(item.get("icon"), ctx).strip()
-                        sc = parse_hex_color(self.engine.render_str(item.get("color"), ctx)) or (100, 116, 139)
+                        si = self._eval_str(item.get("icon", ""), ctx).strip()
+                        sc = self._eval_str(item.get("color", ""), ctx).strip() or None
                         if si:
-                            sub_icons_out.append((si, sc))
+                            parsed.append((si, sc))
+                if parsed:
+                    sub_icons_out = parsed
 
             spec = KeySpec(
                 title=title,
                 value=val,
                 subtitle=sub,
                 icon=icon,
+                icon_size=icon_size,
+                sub_icon=sub_icon,
+                sub_icon_color=sub_icon_color,
+                sub_icon_size=sub_icon_size,
                 sub_icons=sub_icons_out,
                 severity=sev,
-                blink=blink,
                 bg_color=bg,
+                fg_color=fg,
                 accent_color=accent,
+                progress=prog_val,
+                blink=blink,
             )
-            img = self.renderer.render_key(spec, flash_phase=False, night_mode=night_mode)
-            keys_out.append({
-                "index": idx,
-                "configured": True,
-                "image": self._png_b64(img),
-                "evaluated": {
+            key_specs.append((
+                idx,
+                True,
+                spec,
+                {
                     "icon": icon,
                     "value": val,
                     "title": title,
                     "subtitle": sub,
                     "severity": sev,
                     "blink": blink,
-                    "sub_icons": len(sub_icons_out),
+                    "sub_icons": len(sub_icons_out or []),
                 },
-            })
+            ))
 
         # Evaluate infobar
-        bar_cfg = cfg.get("infobar") if isinstance(cfg.get("infobar"), dict) else {}
-        bar_sev = normalize_severity(self.engine.render_str(bar_cfg.get("severity", "info"), ctx))
+        bar_cfg = page.get("infobar") or cfg.get("infobar") or {}
+        if not isinstance(bar_cfg, dict):
+            bar_cfg = {}
+        bar_sev = normalize_severity(self._eval_str(bar_cfg.get("severity", "off"), ctx, "off"), default="off")
         if bar_sev == "crit":
             any_crit = True
-        bar_center = self.engine.render_str(bar_cfg.get("center"), ctx).strip()
-        bar_left = self.engine.render_str(bar_cfg.get("left"), ctx).strip()
-        bar_right = self.engine.render_str(bar_cfg.get("right"), ctx).strip()
+        bar_center = self._eval_str(bar_cfg.get("center", ""), ctx).strip()
+        bar_left = self._eval_str(bar_cfg.get("left", ""), ctx).strip()
+        bar_right = self._eval_str(bar_cfg.get("right", ""), ctx).strip()
         bar_spec = InfobarSpec(
             left=bar_left,
             center=bar_center,
@@ -180,13 +200,30 @@ class DeckPreviewer:
             severity=bar_sev,
             page_index=page_idx,
             page_count=len(pages),
+            page_name=str(page.get("name", "")),
         )
-        bar_img = self.renderer.render_infobar(bar_spec, flash_phase=False, night_mode=night_mode)
+
+        # Evaluate night mode (crit breaks out unless explicitly overridden in UI toggle)
+        night_expr = deck_cfg.get("night_mode")
+        eval_night = self._is_truthy(self.engine.render(night_expr, ctx)) if night_expr else False
+        effective_night = bool(eval_night and not any_crit) if night_mode_override is None else bool(night_mode_override)
+
+        keys_out: list[dict[str, Any]] = []
+        for idx, configured, spec, meta in key_specs:
+            img = self.renderer.render_key(spec, flash_phase=False, night_mode=effective_night)
+            keys_out.append({
+                "index": idx,
+                "configured": configured,
+                "image": self._png_b64(img),
+                "evaluated": meta,
+            })
+
+        bar_img = self.renderer.render_infobar(bar_spec, flash_phase=False, night_mode=effective_night)
 
         # Evaluate touch LEDs
         led_cfg = cfg.get("touch_leds") if isinstance(cfg.get("touch_leds"), dict) else {}
-        led_sev = normalize_severity(self.engine.render_str(led_cfg.get("severity", bar_sev), ctx))
-        r, g, b = severity_led_rgb(led_sev, flash_phase=False, night_mode=night_mode)
+        led_sev = normalize_severity(self._eval_str(led_cfg.get("severity", bar_sev), ctx, bar_sev), default=bar_sev)
+        r, g, b = severity_led_rgb(led_sev, pulse_phase=False, night_mode=effective_night)
 
         return {
             "ok": True,
@@ -194,7 +231,7 @@ class DeckPreviewer:
             "page_index": page_idx,
             "pages": [{"id": str(p.get("id", i)), "name": str(p.get("name", f"Page {i+1}"))} for i, p in enumerate(pages)],
             "night_mode_evaluated": eval_night,
-            "night_mode_rendered": night_mode,
+            "night_mode_rendered": effective_night,
             "crit_breakout": any_crit,
             "keys": keys_out,
             "infobar": {
