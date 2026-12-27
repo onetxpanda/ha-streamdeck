@@ -1,0 +1,30 @@
+name: "HA Deck"
+description: "Visual configurator, YAML source of truth, and self-updating agent hub for Stream Deck Neo Home Assistant controllers."
+version: "1.0.0"
+slug: "ha_deck"
+url: "https://github.com/onetxpanda/ha-deck"
+init: false
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:view-grid-outline
+panel_title: "HA Deck"
+
+homeassistant_api: true
+hassio_api: true
+
+ports:
+  8766/tcp: 8766
+ports_description:
+  8766/tcp: "Stream Deck agent check-in, config sync, and auto-update packages"
+
+options:
+  advertise_url: ""
+
+schema:
+  advertise_url: str?
