@@ -1015,11 +1015,12 @@ class HADeckApp:
             return
         if isinstance(actions, dict):
             actions = [actions]
+        states_snap = dict(self.ha.states) if self.ha else {}
         for act in actions:
             if not isinstance(act, dict):
                 continue
             if isinstance(act.get("when"), dict):
-                if not eval_condition(act["when"], self.ha.states if self.ha else {}):
+                if not eval_condition(act["when"], states_snap):
                     continue
             kind = str(act.get("action") or "").strip().lower()
             if kind == "ha.call_service":
