@@ -1812,13 +1812,25 @@
 
   async function saveDeck() {
     if (state.activeTab === 'yaml') state.yaml = $('yamlArea').value;
+    const btn = $('btnSave');
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
     try {
       const saved = await api(`api/decks/${encodeURIComponent(state.deckId)}`, { method: 'PUT', body: { yaml: state.yaml } });
       state.yaml = saved.yaml; state.parsed = saved.parsed; state.savedHash = saved.config_hash; state.history = saved.history || [];
       setDirty(false); showErr('');
-      toast(`Saved ${saved.id}.yaml · pushed to ${saved.pushed_agents} device(s)`);
-      await loadOverview(); await refreshPreview();
+      const synced = saved.synced_agents ?? 0;
+      const pushed = saved.pushed_agents ?? 0;
+      const sec = saved.sync_ms ? ` (${(saved.sync_ms / 1000).toFixed(1)}s)` : '';
+      toast(pushed > 0
+        ? (synced >= pushed ? `Saved & synced to ${synced} device${synced > 1 ? 's' : ''}${sec}` : `Saved · pushed to ${pushed} (${synced} confirmed)`)
+        : `Saved ${saved.id}.yaml`);
+      await Promise.all([loadOverview(), refreshPreview()]);
     } catch (e) { showErr(e.message); toast(`Save failed: ${e.message}`); }
+    finally {
+      btn.disabled = false;
+      btn.textContent = 'Save & Push';
+    }
   }
 
   async function loadHACatalogs() {
@@ -1870,7 +1882,10 @@
       await loadOverview();
       loadHACatalogs();
       await loadDeck(state.deckId);
-      setInterval(() => { if (state.activeTab === 'devices') loadOverview(); }, 10000);
+      setInterval(() => {
+        const unsynced = (state.overview?.agents || []).some(a => a.deck_id === state.deckId && a.config_hash !== state.savedHash);
+        if (state.activeTab === 'devices' || unsynced) loadOverview();
+      }, 5000);
     } catch (e) { showErr(e.message); }
   })();
 })();

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import signal
+import time
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,8 @@ class HADeckHub:
 
         # Active SSE subscriber queues: agent_id -> set[asyncio.Queue]
         self._sse_queues: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
+        # Sync confirmation waiters: (agent_id, config_hash) -> list[asyncio.Event]
+        self._sync_waiters: dict[tuple[str, str], list[asyncio.Event]] = {}
 
     def connected_agent_ids(self) -> set[str]:
         return {aid for aid, qs in self._sse_queues.items() if qs}
@@ -64,6 +67,37 @@ class HADeckHub:
         for aid in self.store.agents_for_deck(deck_id):
             sent += self.push_to_agent(aid, event, payload)
         return sent
+
+    async def push_and_wait_sync(self, deck_id: str, config_hash: str, timeout_s: float = 2.5) -> tuple[int, int, int]:
+        """Push config_updated over SSE and wait briefly for connected agents to confirm via checkin."""
+        t0 = time.monotonic()
+        connected = self.connected_agent_ids()
+        targets = [aid for aid in self.store.agents_for_deck(deck_id) if aid in connected]
+        waiters: list[tuple[tuple[str, str], asyncio.Event]] = []
+        for aid in targets:
+            ev = asyncio.Event()
+            key = (aid, config_hash)
+            self._sync_waiters.setdefault(key, []).append(ev)
+            waiters.append((key, ev))
+        pushed = self.push_to_deck(deck_id, "config_updated", {"deck_id": deck_id, "config_hash": config_hash})
+        if waiters:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*(ev.wait() for _, ev in waiters)),
+                    timeout=timeout_s,
+                )
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                for key, ev in waiters:
+                    lst = self._sync_waiters.get(key)
+                    if lst and ev in lst:
+                        lst.remove(ev)
+                    if lst is not None and not lst:
+                        self._sync_waiters.pop(key, None)
+        synced = sum(1 for _, ev in waiters if ev.is_set())
+        elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+        return pushed, synced, elapsed_ms
 
     # ==================== Ingress Web UI & Admin API (:8099) ====================
     def build_ingress_app(self) -> web.Application:
@@ -132,13 +166,18 @@ class HADeckHub:
             saved = self.store.save_deck(deck_id, raw_yaml, record_history=True)
         except Exception as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        pushed = self.push_to_deck(
-            saved["id"],
-            "config_updated",
-            {"deck_id": saved["id"], "config_hash": saved["config_hash"]},
-        )
+        pushed, synced, sync_ms = await self.push_and_wait_sync(saved["id"], saved["config_hash"])
         saved["pushed_agents"] = pushed
-        log.info("Saved deck '%s' (hash=%s, pushed=%d agents)", saved["id"], saved["config_hash"][:12], pushed)
+        saved["synced_agents"] = synced
+        saved["sync_ms"] = sync_ms
+        log.info(
+            "Saved deck '%s' (hash=%s, pushed=%d, synced=%d in %dms)",
+            saved["id"],
+            saved["config_hash"][:12],
+            pushed,
+            synced,
+            sync_ms,
+        )
         return web.json_response(saved)
 
     async def _api_create_deck(self, request: web.Request) -> web.Response:
@@ -172,12 +211,10 @@ class HADeckHub:
             restored = self.store.restore_history(deck_id, rev_id)
         except Exception as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        pushed = self.push_to_deck(
-            restored["id"],
-            "config_updated",
-            {"deck_id": restored["id"], "config_hash": restored["config_hash"]},
-        )
+        pushed, synced, sync_ms = await self.push_and_wait_sync(restored["id"], restored["config_hash"])
         restored["pushed_agents"] = pushed
+        restored["synced_agents"] = synced
+        restored["sync_ms"] = sync_ms
         return web.json_response(restored)
 
     async def _api_yaml_dump(self, request: web.Request) -> web.Response:
@@ -446,7 +483,12 @@ class HADeckHub:
     async def _agent_checkin(self, request: web.Request) -> web.Response:
         agent = self._require_agent(request)
         body = await request.json()
-        self.store.record_checkin(agent["id"], request.remote or "", body if isinstance(body, dict) else {})
+        payload = body if isinstance(body, dict) else {}
+        self.store.record_checkin(agent["id"], request.remote or "", payload)
+        reported_hash = str(payload.get("config_hash") or "")
+        if reported_hash:
+            for ev in self._sync_waiters.get((agent["id"], reported_hash), ()):
+                ev.set()
         deck = self.store.get_deck(agent["deck_id"])
         return web.json_response({
             "ok": True,

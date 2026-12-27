@@ -203,21 +203,23 @@ def parse_hex_color(value: Any, fallback: tuple[int, int, int]) -> tuple[int, in
     return fallback
 
 
-def _blend_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
-    return (
-        int(round(c1[0] + (c2[0] - c1[0]) * factor)),
-        int(round(c1[1] + (c2[1] - c1[1]) * factor)),
-        int(round(c1[2] + (c2[2] - c1[2]) * factor)),
-    )
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
 
 
-def _flash_theme_key(severity: str, blink: bool, flash_phase: bool) -> str:
-    if blink and flash_phase:
-        if severity == "crit":
-            return "crit_flash"
-        if severity == "warn":
-            return "warn_flash"
-    return severity
+def _invert_for_flash(
+    bg: tuple[int, int, int],
+    title_fg: tuple[int, int, int],
+    value_fg: tuple[int, int, int],
+    sub_fg: tuple[int, int, int],
+) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
+    """Invert key background/foreground for clean high-contrast flashing without weird colors."""
+    if _luminance(bg) < 48.0:
+        # Already black/very dark background -> invert to white background with black text/icon
+        return (255, 255, 255), (0, 0, 0), (0, 0, 0), (36, 36, 40)
+    # Colored or bright background (yellow, red, green, etc.) -> black background with light/white text/icon
+    inv_fg = lambda c: (255, 255, 255) if _luminance(c) < 128.0 else c
+    return (0, 0, 0), inv_fg(title_fg), inv_fg(value_fg), inv_fg(sub_fg)
 
 
 def severity_led_rgb(severity: str, pulse_phase: bool = False, night_mode: bool = False) -> tuple[int, int, int]:
@@ -556,10 +558,11 @@ class NeoRenderer:
             img = ImageEnhance.Brightness(img).enhance(0.45)
 
         if spec.image_border or spec.accent_color:
-            theme_key = _flash_theme_key(spec.severity, spec.blink, flash_phase)
             palette = NIGHT_THEMES if night_mode else THEMES
-            theme = palette.get(theme_key, palette["off"])
+            theme = palette.get(spec.severity, palette["off"])
             border = parse_hex_color(spec.accent_color, theme["border"]) if spec.accent_color else theme["border"]
+            if spec.blink and flash_phase:
+                border = (0, 0, 0) if _luminance(border) >= 128.0 else (255, 255, 255)
             draw = ImageDraw.Draw(img)
             draw.rounded_rectangle([1, 1, KEY_WIDTH - 2, KEY_HEIGHT - 2], radius=10, outline=border, width=3)
 
@@ -577,20 +580,18 @@ class NeoRenderer:
         if not spec.title and not spec.value and not spec.subtitle and not spec.icon and spec.progress is None and not spec.bg_color and spec.severity == "off":
             return Image.new("RGB", (KEY_WIDTH, KEY_HEIGHT), (0, 0, 0))
 
-        theme_key = _flash_theme_key(spec.severity, spec.blink, flash_phase)
         palette = NIGHT_THEMES if night_mode else THEMES
-        theme = palette.get(theme_key, palette["off"])
+        theme = palette.get(spec.severity, palette["off"])
 
         bg = parse_hex_color(spec.bg_color, theme["bg"])
         border = parse_hex_color(spec.accent_color, theme["border"]) if spec.accent_color else theme["border"]
         accent = parse_hex_color(spec.accent_color, theme["accent"])
-        if spec.blink and flash_phase and theme_key not in ("crit_flash", "warn_flash"):
-            boost = 0.32 if night_mode else 0.42
-            bg = _blend_rgb(bg, (255, 255, 255), boost)
-            border = _blend_rgb(border, (255, 255, 255), 0.6)
         title_fg = parse_hex_color(spec.fg_color, theme["title"]) if spec.fg_color else theme["title"]
         value_fg = parse_hex_color(spec.fg_color, theme["value"])
         sub_fg = theme["sub"]
+
+        if spec.blink and flash_phase:
+            bg, title_fg, value_fg, sub_fg = _invert_for_flash(bg, title_fg, value_fg, sub_fg)
 
         img = Image.new("RGB", (KEY_WIDTH, KEY_HEIGHT), bg)
         draw = ImageDraw.Draw(img)
