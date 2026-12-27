@@ -148,6 +148,11 @@ class HubSyncClient:
                 os.replace(tmp, self.cache_config_path)
             except OSError as exc:
                 log.warning("Could not write read-only boot cache %s: %s", self.cache_config_path, exc)
+            # Apply rendered keys & brightness to USB immediately before confirming sync via checkin
+            try:
+                self.app.render_all()
+            except Exception as exc:
+                log.warning("Immediate render after hub config apply failed: %s", exc)
             self.last_error = ""
             log.info("Applied updated config from hub (hash=%s)", remote_hash[:12])
         return ok

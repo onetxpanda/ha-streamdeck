@@ -1753,24 +1753,31 @@
     const rerender = () => renderInspector();
     const nightIsTpl = !d.night_mode_when && isTpl(d.night_mode);
     const nightEnabled = Boolean(d.night_mode_when);
-    const isNightNow = Boolean(state.preview?.night_mode_evaluated && !state.preview?.crit_breakout);
+    const liveAgent = (state.overview?.agents || []).find(a => a.deck_id === state.deckId && a.online);
+    const liveHealth = liveAgent?.health || null;
+    const isNightNow = liveHealth ? Boolean(liveHealth.night_mode) : Boolean(state.preview?.night_mode_evaluated && !state.preview?.crit_breakout);
+    const isCritBreakout = Boolean(state.preview?.crit_breakout && state.preview?.night_mode_evaluated);
+    const appliedB = liveHealth?.applied_brightness;
     const activeBadge = '<span class="pill ok" style="margin-left:6px; padding:1px 6px; font-size:10px">Active</span>';
+    const liveBanner = liveHealth
+      ? `Currently active on deck: <b>${isCritBreakout ? 'Critical Breakout' : (isNightNow ? 'Night Mode' : 'Day Mode')}</b>${appliedB != null ? ` · <b>${appliedB}%</b> backlight` : ''}`
+      : 'Brightness, timing, night mode, and Home Assistant connection.';
 
     panel.innerHTML = `
       <div class="insp-head">
         <div>
           <div class="insp-title">Deck Settings</div>
-          <div class="insp-sub">Brightness, timing, night mode, and Home Assistant connection.</div>
+          <div class="insp-sub">${liveBanner}</div>
         </div>
       </div>
       <div class="insp-body">
         <div class="prop-group">
           <div class="group-label"><span>Brightness</span></div>
           <div class="prop-list">
-            <div class="prop-row"><div class="prop-key">Day · <b id="vBri">${esc(d.brightness ?? 80)}%</b>${!isNightNow ? activeBadge : ''}</div><div class="prop-val"><input id="sBri" type="range" min="5" max="100" value="${esc(d.brightness ?? 80)}" style="width:100%"></div></div>
+            <div class="prop-row"><div class="prop-key">Day · <b id="vBri">${esc(d.brightness ?? 80)}%</b>${!isNightNow && !isCritBreakout ? activeBadge : ''}</div><div class="prop-val"><input id="sBri" type="range" min="5" max="100" value="${esc(d.brightness ?? 80)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Night · <b id="vNBri">${esc(d.night_brightness ?? 12)}%</b>${isNightNow ? activeBadge : ''}</div><div class="prop-val"><input id="sNBri" type="range" min="1" max="100" value="${esc(d.night_brightness ?? 12)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Night Touch Wake · <b id="vWBri">${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}%</b></div><div class="prop-val"><input id="sWBri" type="range" min="5" max="100" value="${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}" style="width:100%"></div></div>
-            <div class="prop-row"><div class="prop-key">Critical Alert · <b id="vCBri">${esc(d.crit_brightness ?? 75)}%</b></div><div class="prop-val"><input id="sCBri" type="range" min="10" max="100" value="${esc(d.crit_brightness ?? 75)}" style="width:100%"></div></div>
+            <div class="prop-row"><div class="prop-key">Critical Alert · <b id="vCBri">${esc(d.crit_brightness ?? 75)}%</b>${isCritBreakout ? activeBadge : ''}</div><div class="prop-val"><input id="sCBri" type="range" min="10" max="100" value="${esc(d.crit_brightness ?? 75)}" style="width:100%"></div></div>
           </div>
         </div>
 
@@ -1927,7 +1934,12 @@
   const selectInfobar = () => { state.selected = { kind: 'infobar' }; state.openItem = null; renderNeoChassis(); renderInspector(); };
   $('neoBar').onclick = selectInfobar;
   $('btnSelectInfobar').onclick = selectInfobar;
-  $('btnDeckSettings').onclick = () => { state.selected = { kind: 'settings' }; state.openItem = null; renderNeoChassis(); renderInspector(); };
+  $('btnDeckSettings').onclick = async () => {
+    state.selected = { kind: 'settings' }; state.openItem = null;
+    renderNeoChassis(); renderInspector();
+    await Promise.all([loadOverview(), refreshPreview()]);
+    if (state.selected.kind === 'settings') renderInspector();
+  };
   $('btnNightToggle').onclick = () => { state.nightMode = state.nightMode === null ? true : (state.nightMode === true ? false : null); refreshPreview(); };
   $('btnRefreshPreview').onclick = () => refreshPreview();
   $('yamlArea').oninput = () => { state.yaml = $('yamlArea').value; setDirty(true); };

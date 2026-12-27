@@ -406,7 +406,7 @@ class NeoRenderer:
 
     def _encode_jpeg(self, img: Image.Image) -> bytes:
         buf = io.BytesIO()
-        img.convert("RGB").save(buf, format="JPEG", quality=self.jpeg_quality, subsampling=0)
+        img.convert("RGB").save(buf, format="JPEG", quality=self.jpeg_quality, subsampling=2)
         return buf.getvalue()
 
     @staticmethod

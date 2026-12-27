@@ -68,7 +68,7 @@ class HADeckHub:
             sent += self.push_to_agent(aid, event, payload)
         return sent
 
-    async def push_and_wait_sync(self, deck_id: str, config_hash: str, timeout_s: float = 2.5) -> tuple[int, int, int]:
+    async def push_and_wait_sync(self, deck_id: str, config_hash: str, timeout_s: float = 4.0) -> tuple[int, int, int]:
         """Push config_updated over SSE and wait briefly for connected agents to confirm via checkin."""
         t0 = time.monotonic()
         connected = self.connected_agent_ids()
