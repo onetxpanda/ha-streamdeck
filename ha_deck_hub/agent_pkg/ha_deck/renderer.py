@@ -203,6 +203,38 @@ def parse_hex_color(value: Any, fallback: tuple[int, int, int]) -> tuple[int, in
     return fallback
 
 
+_KEEP_UPPER_WORDS = {"OK", "HA", "PLC", "USB", "UVB", "LED", "AC", "DC", "TV", "IP", "ID"}
+
+
+def _capitalize_words(text: str) -> str:
+    """Format lower-display text in clean Capitalized Words while preserving acronyms."""
+    if not text:
+        return text
+    out: list[str] = []
+    for token in text.split(" "):
+        if not token:
+            out.append(token)
+            continue
+        i = 0
+        while i < len(token) and not token[i].isalnum():
+            i += 1
+        j = len(token)
+        while j > i and not token[j - 1].isalnum():
+            j -= 1
+        core = token[i:j]
+        if not core or not any(ch.isalpha() for ch in core):
+            out.append(token)
+            continue
+        if core in _KEEP_UPPER_WORDS:
+            fmt = core
+        elif core.isupper() and len(core) > 1:
+            fmt = core[0].upper() + core[1:].lower()
+        else:
+            fmt = core[0].upper() + core[1:]
+        out.append(token[:i] + fmt + token[j:])
+    return " ".join(out)
+
+
 def _luminance(rgb: tuple[int, int, int]) -> float:
     return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
 
@@ -749,8 +781,9 @@ class NeoRenderer:
             center_x = 118
             center_w = 146
             if spec.adjust_label:
-                lf = self._fit_font(draw, spec.adjust_label.upper(), center_w, 13, 10, bold=True)
-                lbl = self._truncate(draw, spec.adjust_label.upper(), lf, center_w)
+                adj_lbl = _capitalize_words(spec.adjust_label)
+                lf = self._fit_font(draw, adj_lbl, center_w, 13, 10, bold=True)
+                lbl = self._truncate(draw, adj_lbl, lf, center_w)
                 draw.text((center_x, 16), lbl, font=lf, fill=(186, 210, 235), anchor="mm")
             if spec.adjust_value:
                 vf = self._fit_font(draw, spec.adjust_value, center_w, 23, 14, bold=True)
@@ -759,7 +792,7 @@ class NeoRenderer:
             return img
 
         # Single-line full-height centered mode (toast, or when left & right are omitted)
-        single_text = spec.toast or (spec.center if (not spec.left and not spec.right) else "")
+        single_text = _capitalize_words(spec.toast or (spec.center if (not spec.left and not spec.right) else ""))
         if single_text:
             y_center = (INFOBAR_HEIGHT // 2) - (5 if spec.page_count > 1 else 0)
             tf = self._fit_font(draw, single_text, INFOBAR_WIDTH - 36, 22, 11, bold=True)
@@ -774,12 +807,14 @@ class NeoRenderer:
         else:
             # Multi-slot mode (left + right pill + center line) when explicitly configured
             if spec.left:
-                lf = self._fit_font(draw, spec.left, 110, 17, 12, bold=True)
-                draw.text((12, 15), spec.left, font=lf, fill=(240, 244, 248), anchor="lm")
+                ltxt = _capitalize_words(spec.left)
+                lf = self._fit_font(draw, ltxt, 110, 17, 12, bold=True)
+                draw.text((12, 15), ltxt, font=lf, fill=(240, 244, 248), anchor="lm")
 
             if spec.right:
-                rf = self._fit_font(draw, spec.right, 116, 13, 10, bold=True)
-                rtxt = self._truncate(draw, spec.right, rf, 116)
+                rraw = _capitalize_words(spec.right)
+                rf = self._fit_font(draw, rraw, 116, 13, 10, bold=True)
+                rtxt = self._truncate(draw, rraw, rf, 116)
                 bbox = draw.textbbox((0, 0), rtxt, font=rf)
                 tw = bbox[2] - bbox[0]
                 pill_x1 = INFOBAR_WIDTH - 10
@@ -787,7 +822,7 @@ class NeoRenderer:
                 draw.rounded_rectangle([pill_x0, 5, pill_x1, 25], radius=6, fill=theme["bg"], outline=theme["border"], width=1)
                 draw.text(((pill_x0 + pill_x1) // 2, 15), rtxt, font=rf, fill=theme["value"], anchor="mm")
 
-            mid_text = spec.center or spec.page_name
+            mid_text = _capitalize_words(spec.center or spec.page_name)
             if mid_text:
                 mf = self._fit_font(draw, mid_text, INFOBAR_WIDTH - 24, 13, 10, bold=False)
                 mid_line = self._truncate(draw, mid_text, mf, INFOBAR_WIDTH - 24)
