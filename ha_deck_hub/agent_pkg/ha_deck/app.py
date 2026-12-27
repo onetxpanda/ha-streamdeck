@@ -105,6 +105,7 @@ class HADeckApp:
         self._toast_until: float = 0.0
         self._flash_phase: bool = False
         self._has_blinking_key: bool = False
+        self._connect_ring_idx: int = 0
         self._last_minute_str: str = ""
         self._was_live: bool = False
         self._last_render_ok_mono: float = time.monotonic()
@@ -629,6 +630,13 @@ class HADeckApp:
             image_border=image_border,
         )
 
+    _CLOCKWISE_RING = (0, 1, 2, 3, 7, 6, 5, 4)
+
+    def _is_connecting(self) -> bool:
+        if not self.ha or self.ha.is_live or self.ha.auth_error:
+            return False
+        return (self.ha.disconnect_reason or "") in ("starting", "reconnecting")
+
     def _render_offline_screen(self) -> None:
         """Offline screen shown whenever HA link is missing, unauthenticated, or stale.
 
@@ -643,6 +651,7 @@ class HADeckApp:
         auth_err = self.ha.auth_error if self.ha else "missing_token"
         reason = (self.ha.disconnect_reason if self.ha else "no_client") or "offline"
         stale_age = self.ha.stale_age_s if self.ha else None
+        connecting = self._is_connecting()
 
         if auth_err == "missing_token":
             sev = "warn"
@@ -652,7 +661,7 @@ class HADeckApp:
             sev = "warn"
             bar_text = "Home Assistant starting…"
             blink = False
-        elif reason == "starting" and not auth_err:
+        elif connecting:
             sev = "info"
             bar_text = "Connecting…"
             blink = False
@@ -666,16 +675,20 @@ class HADeckApp:
                 bar_text = f"No HA link ({format_age(stale_age)})"
             blink = True
 
-        cards = [
-            KeySpec(value="N", severity=sev, blink=blink),
-            KeySpec(value="O", severity=sev, blink=blink),
-            KeySpec(),
-            KeySpec(),
-            KeySpec(value="C", severity=sev, blink=blink),
-            KeySpec(value="O", severity=sev, blink=blink),
-            KeySpec(value="N", severity=sev, blink=blink),
-            KeySpec(value="N", severity=sev, blink=blink),
-        ]
+        if connecting:
+            active_idx = self._CLOCKWISE_RING[self._connect_ring_idx % len(self._CLOCKWISE_RING)]
+            cards = [KeySpec(severity="info") if i == active_idx else KeySpec() for i in range(8)]
+        else:
+            cards = [
+                KeySpec(value="N", severity=sev, blink=blink),
+                KeySpec(value="O", severity=sev, blink=blink),
+                KeySpec(),
+                KeySpec(),
+                KeySpec(value="C", severity=sev, blink=blink),
+                KeySpec(value="O", severity=sev, blink=blink),
+                KeySpec(value="N", severity=sev, blink=blink),
+                KeySpec(value="N", severity=sev, blink=blink),
+            ]
         bar = InfobarSpec(
             center=bar_text,
             severity=sev,
@@ -1250,7 +1263,7 @@ class HADeckApp:
         last_wd = 0.0
         was_toast = False
         while not self._stop.is_set():
-            await asyncio.sleep(0.75)
+            await asyncio.sleep(0.09 if self._is_connecting() else 0.75)
             now_m = time.monotonic()
 
             # Pet systemd watchdog every ~4s only if render loop is not stuck
@@ -1272,9 +1285,12 @@ class HADeckApp:
             if live_now != self._was_live:
                 need_render = True
 
-            # Refresh stale age counter & red flash while offline/stale
+            # Refresh stale age counter & red flash while offline/stale (or clockwise race while connecting)
             if not live_now:
-                self._flash_phase = not self._flash_phase
+                if self._is_connecting():
+                    self._connect_ring_idx = (self._connect_ring_idx + 1) % len(self._CLOCKWISE_RING)
+                else:
+                    self._flash_phase = not self._flash_phase
                 need_render = True
             else:
                 # Refresh clock when minute ticks over
@@ -1343,8 +1359,9 @@ class HADeckApp:
                 self._last_render_ok_mono = time.monotonic()
                 continue
             self._dirty.clear()
-            await asyncio.sleep(0.05)
-            self._dirty.clear()
+            if not self._is_connecting():
+                await asyncio.sleep(0.05)
+                self._dirty.clear()
             try:
                 self.render_all()
             except Exception as exc:
