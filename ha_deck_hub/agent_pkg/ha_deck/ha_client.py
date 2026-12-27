@@ -293,7 +293,8 @@ class HomeAssistantClient:
                     return
 
                 self.auth_error = None
-                self.disconnect_reason = ""
+                if self.disconnect_reason not in ("starting", "reconnecting"):
+                    self.disconnect_reason = "starting"
                 self._initial_sync_done.clear()
                 log.info("Authenticated with Home Assistant (%s)", auth_resp.get("ha_version", "?"))
 
@@ -354,7 +355,8 @@ class HomeAssistantClient:
                                     ha_config_state = str((data.get("result") or {}).get("state") or "RUNNING").upper()
                                     if ha_config_state == "RUNNING":
                                         self.ha_running = True
-                                        self.disconnect_reason = ""
+                                        if self.connected:
+                                            self.disconnect_reason = ""
                                     else:
                                         self.ha_running = False
                                         self.disconnect_reason = "ha_starting"
@@ -371,6 +373,8 @@ class HomeAssistantClient:
                                     self._initial_sync_done.set()
                                     if ha_config_state is None:
                                         self.ha_running = True
+                                    if self.ha_running:
+                                        self.disconnect_reason = ""
                                     log.info("Loaded %d Home Assistant entities (ha_state=%s)", len(self.states), ha_config_state or "unknown")
                                     await self._notify_change()
                                 elif mid in self._pending:
