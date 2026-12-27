@@ -753,8 +753,8 @@ class HADeckApp:
             spec = self._build_key_spec(self.page_index, key_idx, kcfg, ctx)
             if spec.severity == "crit":
                 any_crit = True
-                if spec.blink:
-                    any_blink = True
+            if spec.blink and spec.severity in ("crit", "warn"):
+                any_blink = True
             key_specs.append(spec)
 
         # Build 248x58 infobar spec

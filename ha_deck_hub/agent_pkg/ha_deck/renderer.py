@@ -40,6 +40,15 @@ THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
         "sub": (36, 36, 40),
         "led": (255, 170, 0),
     },
+    "warn_flash": {
+        "bg": (254, 240, 138),
+        "border": (255, 255, 255),
+        "accent": (255, 255, 255),
+        "title": (15, 18, 22),
+        "value": (15, 18, 22),
+        "sub": (24, 24, 27),
+        "led": (255, 210, 0),
+    },
     "crit": {
         "bg": (196, 26, 34),
         "border": (254, 180, 180),
@@ -116,6 +125,15 @@ NIGHT_THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
         "sub": (196, 160, 58),
         "led": (32, 18, 0),
     },
+    "warn_flash": {
+        "bg": (146, 102, 8),
+        "border": (234, 179, 8),
+        "accent": (250, 204, 21),
+        "title": (254, 249, 195),
+        "value": (255, 251, 235),
+        "sub": (254, 240, 138),
+        "led": (90, 58, 0),
+    },
     "crit": THEMES["crit"],
     "crit_flash": THEMES["crit_flash"],
     "info": {
@@ -183,6 +201,15 @@ def parse_hex_color(value: Any, fallback: tuple[int, int, int]) -> tuple[int, in
         except ValueError:
             return fallback
     return fallback
+
+
+def _flash_theme_key(severity: str, blink: bool, flash_phase: bool) -> str:
+    if blink and flash_phase:
+        if severity == "crit":
+            return "crit_flash"
+        if severity == "warn":
+            return "warn_flash"
+    return severity
 
 
 def severity_led_rgb(severity: str, pulse_phase: bool = False, night_mode: bool = False) -> tuple[int, int, int]:
@@ -521,7 +548,7 @@ class NeoRenderer:
             img = ImageEnhance.Brightness(img).enhance(0.45)
 
         if spec.image_border or spec.accent_color:
-            theme_key = "crit_flash" if (spec.severity == "crit" and spec.blink and flash_phase) else spec.severity
+            theme_key = _flash_theme_key(spec.severity, spec.blink, flash_phase)
             palette = NIGHT_THEMES if night_mode else THEMES
             theme = palette.get(theme_key, palette["off"])
             border = parse_hex_color(spec.accent_color, theme["border"]) if spec.accent_color else theme["border"]
@@ -542,7 +569,7 @@ class NeoRenderer:
         if not spec.title and not spec.value and not spec.subtitle and not spec.icon and spec.progress is None and not spec.bg_color and spec.severity == "off":
             return Image.new("RGB", (KEY_WIDTH, KEY_HEIGHT), (0, 0, 0))
 
-        theme_key = "crit_flash" if (spec.severity == "crit" and spec.blink and flash_phase) else spec.severity
+        theme_key = _flash_theme_key(spec.severity, spec.blink, flash_phase)
         palette = NIGHT_THEMES if night_mode else THEMES
         theme = palette.get(theme_key, palette["off"])
 
