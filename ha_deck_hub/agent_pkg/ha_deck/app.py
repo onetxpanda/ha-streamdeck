@@ -677,7 +677,10 @@ class HADeckApp:
 
         if connecting:
             active_idx = self._CLOCKWISE_RING[self._connect_ring_idx % len(self._CLOCKWISE_RING)]
-            cards = [KeySpec(severity="info") if i == active_idx else KeySpec() for i in range(8)]
+            cards = [
+                KeySpec(circle_color="#38bdf8", circle_frac=0.30, bg_color="#000000") if i == active_idx else KeySpec()
+                for i in range(8)
+            ]
         else:
             cards = [
                 KeySpec(value="N", severity=sev, blink=blink),

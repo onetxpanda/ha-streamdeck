@@ -285,6 +285,8 @@ class KeySpec:
     image_crop_padding: float = 0.25
     image_crop_min_frac: float = 0.25
     image_border: bool = False
+    circle_color: str | None = None
+    circle_frac: float = 0.30
 
 
 @dataclass
@@ -608,9 +610,31 @@ class NeoRenderer:
             except Exception as exc:
                 log.warning("Failed to decode key image: %s", exc)
 
-        # Completely empty key (no text, no icon, no progress, no custom bg) -> pure black off
-        if not spec.title and not spec.value and not spec.subtitle and not spec.icon and spec.progress is None and not spec.bg_color and spec.severity == "off":
+        # Completely empty key (no text, no icon, no progress, no custom bg, no circle) -> pure black off
+        if (
+            not spec.title
+            and not spec.value
+            and not spec.subtitle
+            and not spec.icon
+            and spec.progress is None
+            and not spec.bg_color
+            and not spec.circle_color
+            and spec.severity == "off"
+        ):
             return Image.new("RGB", (KEY_WIDTH, KEY_HEIGHT), (0, 0, 0))
+
+        # Centered geometric circle mode (4x supersampled for crisp anti-aliased edges)
+        if spec.circle_color:
+            bg = parse_hex_color(spec.bg_color, (0, 0, 0))
+            fg = parse_hex_color(spec.circle_color, THEMES["info"]["accent"])
+            scale = 4
+            hi_w, hi_h = KEY_WIDTH * scale, KEY_HEIGHT * scale
+            hi = Image.new("RGB", (hi_w, hi_h), bg)
+            hd = ImageDraw.Draw(hi)
+            r = max(2.0, min(hi_w, hi_h) * float(spec.circle_frac) / 2.0)
+            cx, cy = hi_w / 2.0, hi_h / 2.0
+            hd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fg)
+            return hi.resize((KEY_WIDTH, KEY_HEIGHT), Image.Resampling.LANCZOS)
 
         palette = NIGHT_THEMES if night_mode else THEMES
         theme = palette.get(spec.severity, palette["off"])
