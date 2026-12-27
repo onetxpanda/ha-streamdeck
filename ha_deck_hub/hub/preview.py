@@ -33,10 +33,10 @@ class DeckPreviewer:
             return []
         if not q:
             sample = [
-                "tortoise", "shield-check", "shield-alert", "water-percent", "water-off",
-                "car-key", "car-wrench", "car-door", "fire", "snowflake", "fan",
-                "home", "lightbulb", "thermometer", "radioactive", "wifi-off", "bell-alert",
-                "lock", "lock-open", "power", "battery-low", "camera-retake", "grass", "weather-night",
+                "home", "lightbulb", "thermometer", "power", "lock", "lock-open",
+                "shield-check", "shield-alert", "bell-alert", "water-percent", "fire", "snowflake",
+                "fan", "wifi-off", "battery-low", "weather-night", "door", "window-open",
+                "garage", "play", "pause", "volume-high", "television", "camera",
             ]
             return [f"mdi:{n}" for n in sample if n in cps][:limit]
         prefix = [n for n in cps if n.startswith(q)]
@@ -98,7 +98,6 @@ class DeckPreviewer:
                 "page_name": str(page.get("name", f"Page {page_idx + 1}")),
                 "page_count": len(pages),
                 "brightness": int(deck_cfg.get("brightness", 80)),
-                "ambient_lux": None,
                 "ha_connected": True,
                 "ha_live": True,
             },

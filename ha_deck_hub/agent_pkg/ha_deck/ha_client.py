@@ -249,7 +249,7 @@ class HomeAssistantClient:
                 self.disconnect_reason = type(exc).__name__
                 log.warning("HA WebSocket disconnected (%s); retrying in %.0fs", exc, backoff)
 
-            # Fail-safe: drop stale state cache immediately on any disconnect
+            # Drop stale state cache immediately on any disconnect
             self.connected = False
             self.ha_running = False
             self.states.clear()

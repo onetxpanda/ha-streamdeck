@@ -1,4 +1,4 @@
-"""Main application loop, fail-safe freshness guard, systemd watchdog, and YAML hot-reloader."""
+"""Main application loop, freshness guard, systemd watchdog, and YAML hot-reloader."""
 
 from __future__ import annotations
 
@@ -75,8 +75,6 @@ class HADeckApp:
         self.config: dict[str, Any] = {}
         self.config_hash: str = ""
         self._config_mtime: float = 0.0
-        self._secrets_mtime: float = 0.0
-        self._started_mono: float = time.monotonic()
 
         self.engine = TemplateEngine()
         self.renderer = NeoRenderer()
@@ -92,10 +90,7 @@ class HADeckApp:
         self.sleeping: bool = False
         self.last_activity: float = time.monotonic()
 
-        # Adaptive ambient light + night mode state
-        self._lux_sensor_path: Path | None = self._find_lux_sensor()
-        self._ambient_lux: float | None = None
-        self._last_lux_read_mono: float = 0.0
+        # Night mode state
         self._night_mode_active: bool = False
         self._night_wake_until: float = 0.0
 
@@ -140,33 +135,6 @@ class HADeckApp:
         self._loop: asyncio.AbstractEventLoop | None = None
 
     @staticmethod
-    def _find_lux_sensor() -> Path | None:
-        iio_root = Path("/sys/bus/iio/devices")
-        if not iio_root.is_dir():
-            return None
-        for dev in sorted(iio_root.glob("iio:device*")):
-            cand = dev / "in_illuminance_input"
-            if cand.is_file():
-                log.info("Detected local ambient light sensor: %s", cand)
-                return cand
-        return None
-
-    def _poll_ambient_lux(self) -> float | None:
-        if not self._lux_sensor_path:
-            return None
-        try:
-            raw = float(self._lux_sensor_path.read_text(encoding="utf-8").strip())
-            if self._ambient_lux is None:
-                self._ambient_lux = raw
-            else:
-                # Smooth readings (EMA) so brief shadows/flashes don't flicker brightness
-                self._ambient_lux = round(self._ambient_lux * 0.7 + raw * 0.3, 1)
-            self._last_lux_read_mono = time.monotonic()
-        except Exception:
-            pass
-        return self._ambient_lux
-
-    @staticmethod
     def _is_truthy(val: Any) -> bool:
         if isinstance(val, bool):
             return val
@@ -184,7 +152,7 @@ class HADeckApp:
             os.environ.get("HA_URL")
             or env_vals.get("HA_URL")
             or (self.config.get("homeassistant") or {}).get("url")
-            or "http://192.168.1.12:8123"
+            or "http://homeassistant.local:8123"
         )
         token = os.environ.get("HA_TOKEN") or env_vals.get("HA_TOKEN") or ""
         return url, token
@@ -340,7 +308,6 @@ class HADeckApp:
             "brightness": self.brightness,
             "applied_brightness": self._applied_brightness,
             "night_mode": self._night_mode_active,
-            "ambient_lux": self._ambient_lux,
             "sleeping": self.sleeping,
             "code_version": current_code_version(),
             "config_hash": self.config_hash,
@@ -487,7 +454,6 @@ class HADeckApp:
                     "page_name": cur_page.get("name", ""),
                     "page_id": cur_page.get("id", ""),
                     "brightness": self.brightness,
-                    "ambient_lux": self._ambient_lux,
                     "night_mode": self._night_mode_active,
                     "ha_connected": bool(self.ha and self.ha.is_live),
                     "ha_auth_error": self.ha.auth_error if self.ha else "missing_token",
@@ -674,11 +640,11 @@ class HADeckApp:
             image_border=image_border,
         )
 
-    def _render_failsafe_screen(self) -> None:
-        """Fail-safe screen shown whenever HA link is missing, unauthenticated, or stale.
+    def _render_offline_screen(self) -> None:
+        """Offline screen shown whenever HA link is missing, unauthenticated, or stale.
 
-        Clears ALL live entity tiles so stale status can NEVER be mistaken for live data.
-        Also wakes the deck if it was sleeping so a connection loss is immediately visible.
+        Clears all live entity tiles so stale status is never mistaken for live data.
+        Also wakes the deck if it was sleeping so a disconnect is immediately visible.
         """
         if self.sleeping:
             self.sleeping = False
@@ -763,12 +729,12 @@ class HADeckApp:
                 self._slot_images.clear()
                 self._slot_fetch_failed.clear()
                 self._cancel_climate_adjust(commit=False)
-                log.warning("HA link became STALE/OFFLINE; clearing data tiles and showing failsafe screen")
+                log.warning("HA link became STALE/OFFLINE; clearing data tiles and showing offline screen")
             else:
                 log.info("HA link is LIVE; restoring dashboard")
 
         if not live:
-            self._render_failsafe_screen()
+            self._render_offline_screen()
             self._last_render_ok_mono = time.monotonic()
             return
 
@@ -845,7 +811,7 @@ class HADeckApp:
             any_blink = True
         self._has_blinking_key = any_blink
 
-        # Intelligent night/evening brightness + dark-adapted palette (crit always breaks out for safety!)
+        # Night/evening brightness + dark-adapted palette (crit alerts break out to full brightness)
         now_m = time.monotonic()
         want_night = self._is_truthy(self.engine.render(deck_cfg.get("night_mode", False), ctx)) if deck_cfg.get("night_mode") else False
         want_evening = self._is_truthy(self.engine.render(deck_cfg.get("evening_mode", False), ctx)) if deck_cfg.get("evening_mode") else False
@@ -855,7 +821,7 @@ class HADeckApp:
         if effective_night != self._night_mode_active:
             self._night_mode_active = effective_night
             self._invalidate_render_cache()
-            log.info("Night mode %s (lux=%s, crit=%s)", "ON" if effective_night else "OFF", self._ambient_lux, any_crit)
+            log.info("Night mode %s (crit=%s)", "ON" if effective_night else "OFF", any_crit)
 
         if any_crit and want_night:
             target_b = int(deck_cfg.get("crit_brightness", max(70, self.brightness)))
@@ -1243,40 +1209,25 @@ class HADeckApp:
                 await self._run_actions(kcfg.get("on_press"), self._make_ctx(), key_idx=key_idx)
 
     async def _watch_files_loop(self) -> None:
+        """Standalone-only local config.yaml hot reload (unused in hub-managed mode)."""
         while not self._stop.is_set():
             await asyncio.sleep(1.5)
             try:
-                if not self.hub_sync and self.config_path.is_file():
+                if self.config_path.is_file():
                     mt = self.config_path.stat().st_mtime
                     if mt != self._config_mtime:
                         log.info("Detected change in %s; reloading", self.config_path)
                         self.load_config()
-                if self.secrets_path.is_file():
-                    smt = self.secrets_path.stat().st_mtime
-                    if smt != self._secrets_mtime:
-                        self._secrets_mtime = smt
-                        if self.ha:
-                            url, token = self._load_secrets()
-                            self.ha.update_credentials(url, token)
             except Exception as exc:
                 log.warning("File watch error: %s", exc)
 
     async def _tick_loop(self) -> None:
-        """Handles USB reconnect, freshness watchdog, clock/toast updates, crit flash, and sd_notify."""
+        """Handles USB reconnect, freshness checks, clock/toast updates, crit flash, and sd_notify."""
         last_wd = 0.0
         was_toast = False
         while not self._stop.is_set():
             await asyncio.sleep(0.75)
             now_m = time.monotonic()
-
-            # Clear pending-update rollback guard once new release runs healthy for 15s
-            pending_marker = self.base_dir / ".pending_update"
-            if pending_marker.is_file() and (now_m - self._started_mono) >= 15.0:
-                try:
-                    pending_marker.unlink(missing_ok=True)
-                    log.info("Verified new release %s healthy; cleared rollback guard", current_code_version())
-                except OSError:
-                    pass
 
             # Pet systemd watchdog every ~4s only if render loop is not stuck
             if now_m - last_wd >= 4.0 and (now_m - self._last_render_ok_mono) < 12.0:
@@ -1307,13 +1258,6 @@ class HADeckApp:
                 if cur_min != self._last_minute_str:
                     self._last_minute_str = cur_min
                     need_render = True
-
-                # Poll local ambient light sensor every ~5s
-                if self._lux_sensor_path and (now_m - self._last_lux_read_mono) >= 5.0:
-                    prev_lux = self._ambient_lux
-                    new_lux = self._poll_ambient_lux()
-                    if prev_lux is None or (new_lux is not None and abs(new_lux - prev_lux) >= 1.0):
-                        need_render = True
 
                 # Return to dim night brightness once temporary touch-wake window expires
                 if self._night_wake_until > 0 and now_m >= self._night_wake_until:
@@ -1396,8 +1340,6 @@ class HADeckApp:
             self.hub_sync = HubSyncClient(self, hub_url=hub_url, agent_token=agent_token, base_dir=self.base_dir)
         else:
             self.load_config()
-        if self.secrets_path.is_file():
-            self._secrets_mtime = self.secrets_path.stat().st_mtime
 
         url, token = self._load_secrets()
         ha_cfg = self.config.get("homeassistant") or {}
@@ -1429,12 +1371,13 @@ class HADeckApp:
 
         tasks = [
             asyncio.create_task(self.ha.run(), name="ha_ws"),
-            asyncio.create_task(self._watch_files_loop(), name="watch_files"),
             asyncio.create_task(self._tick_loop(), name="tick"),
             asyncio.create_task(self._render_loop(), name="render"),
         ]
         if self.hub_sync:
             tasks.append(asyncio.create_task(self.hub_sync.run(), name="hub_sync"))
+        else:
+            tasks.append(asyncio.create_task(self._watch_files_loop(), name="watch_files"))
 
         await self._stop.wait()
         sd_notify("STOPPING=1")

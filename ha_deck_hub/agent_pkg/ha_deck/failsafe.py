@@ -1,7 +1,7 @@
-"""Standalone fail-safe screen painter for systemd ExecStopPost / crash / shutdown.
+"""Standalone offline screen painter for systemd ExecStopPost / crash / shutdown.
 
-Guarantees the Stream Deck Neo NEVER remains showing stale green/yellow/red data
-if ha-deck stops, crashes, is killed, or the systemd watchdog terminates it.
+Ensures the Stream Deck Neo does not keep showing stale tiles if the service
+stops, crashes, is killed, or the systemd watchdog terminates it.
 """
 
 from __future__ import annotations

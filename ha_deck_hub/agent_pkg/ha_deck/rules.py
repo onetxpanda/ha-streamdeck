@@ -1,9 +1,8 @@
 """Generic Jinja2 template evaluation and severity helpers for Home Assistant states.
 
 Zero domain-specific logic lives here: any Home Assistant entity, template
-problem sensor ("OK" / "warning|..." / "critical|..."), ESPHome fault_monitor
-binary sensor (device_class safety/problem), or custom threshold can be wired
-purely from config.yaml.
+status sensor ("OK" / "warning|..." / "critical|..."), binary sensor, or
+custom threshold can be wired purely from YAML configuration.
 """
 
 from __future__ import annotations
@@ -82,7 +81,7 @@ def _extract_problem(entity_id: str, state_obj: dict[str, Any] | None) -> tuple[
 
     Supports:
     - HA template problem sensors: "OK", "warning|msg", "critical|msg", or any other non-OK text
-    - Binary sensors: "on" with device_class=="safety" -> crit, else warn; "off" -> ok
+    - Binary sensors: "on" -> crit for high-priority HA alert device classes, else warn; "off" -> ok
     - Missing / unavailable / unknown -> warn (or handled by caller)
     """
     if not state_obj:

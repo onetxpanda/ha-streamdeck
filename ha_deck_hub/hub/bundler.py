@@ -13,7 +13,6 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 APP_ROOT = HERE.parent
 AGENT_PKG_DIR = APP_ROOT / "agent_pkg"
-BOOTSTRAP_PATH = HERE / "bootstrap.py"
 
 
 def addon_version() -> str:
@@ -72,8 +71,7 @@ class AgentBundler:
 
 
 def render_install_script(hub_url: str, pair_code: str, ha_url: str = "") -> str:
-    """Generate a safe, idempotent bash installer for Raspberry Pi / reTerminal / Linux."""
-    bootstrap_src = BOOTSTRAP_PATH.read_text(encoding="utf-8")
+    """Generate a safe, idempotent bash installer for Linux / Raspberry Pi hosts."""
     hub_clean = hub_url.rstrip("/")
     return f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -114,11 +112,6 @@ if [ ! -x "$BASE_DIR/venv/bin/python" ]; then
   "$BASE_DIR/venv/bin/pip" install --upgrade pip -q
 fi
 
-# Install immutable bootstrap launcher (handles crash rollback automatically)
-cat >"$BASE_DIR/bootstrap.py" <<'BOOTSTRAP_EOF'
-{bootstrap_src}BOOTSTRAP_EOF
-chmod 755 "$BASE_DIR/bootstrap.py"
-
 # Pair with HA Deck Hub to obtain permanent agent token
 HOSTNAME_STR="$(hostname 2>/dev/null || echo ha-deck)"
 PAIR_JSON="$(curl -fsSL -X POST "$HUB_URL/api/agent/pair" \\
@@ -140,7 +133,7 @@ fi
 HA_URL_VAL="${{EXISTING_HA_URL:-$DEFAULT_HA_URL}}"
 
 cat >"$SECRETS.part" <<EOF
-# Home Assistant direct WebSocket credentials (stays local on this device)
+# Home Assistant direct WebSocket credentials (loaded by systemd EnvironmentFile)
 HA_URL=${{HA_URL_VAL}}
 HA_TOKEN=${{EXISTING_HA_TOKEN}}
 
@@ -182,24 +175,31 @@ ln -sfn "$REL_DIR" "$BASE_DIR/current"
 # Pull initial read-only boot cache of config.yaml from the HA Deck Hub
 curl -fsSL -H "Authorization: Bearer $AGENT_TOKEN" "$HUB_URL/api/agent/config" -o "$BASE_DIR/cache/config.yaml"
 
-# Remove legacy local config.yaml / ha_deck if upgrading from standalone setup
+# Remove legacy files if upgrading from an older layout
 rm -rf "$BASE_DIR/ha_deck" "$BASE_DIR/assets" "$BASE_DIR/config.yaml"
 
-# Install systemd service pointing at immutable bootstrap.py
+# Install systemd service (handles EnvironmentFile, watchdog, restart, and update rollback)
 cat >/etc/systemd/system/ha-deck.service <<'UNIT'
 [Unit]
-Description=ha-deck Home Assistant Stream Deck Neo Controller (Hub-Managed)
+Description=HA Deck Home Assistant Stream Deck Neo Agent
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=8
 
 [Service]
 Type=notify
+TimeoutStartSec=20
+TimeoutStopSec=10
 WatchdogSec=15
 WorkingDirectory=/opt/ha-deck
+EnvironmentFile=-/opt/ha-deck/secrets.env
 Environment=HA_DECK_DIR=/opt/ha-deck
+Environment=PYTHONPATH=/opt/ha-deck/current
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/ha-deck/venv/bin/python /opt/ha-deck/bootstrap.py
-ExecStopPost=-/opt/ha-deck/venv/bin/python -c "import sys; sys.path.insert(0, '/opt/ha-deck/current'); from ha_deck.failsafe import main; main()" "Service stopped"
+ExecStart=/opt/ha-deck/venv/bin/python -m ha_deck.app
+ExecStopPost=-/bin/bash -c 'if [ "${{SERVICE_RESULT:-}}" != "success" ] && [ -f /opt/ha-deck/.pending_update ]; then AGE=$(( $(date +%s) - $(stat -c %Y /opt/ha-deck/.pending_update) )); if [ "$AGE" -lt 60 ] && [ -f /opt/ha-deck/.previous_release ]; then PREV="$(cat /opt/ha-deck/.previous_release)"; if [ -d "$PREV" ]; then echo "Rolling back failed update to $PREV (result=${{SERVICE_RESULT:-unknown}}, age=${{AGE}}s)" >&2; ln -sfn "$PREV" /opt/ha-deck/current; fi; fi; rm -f /opt/ha-deck/.pending_update; fi'
+ExecStopPost=-/bin/bash -c 'if [ "${{SERVICE_RESULT:-}}" != "success" ]; then /opt/ha-deck/venv/bin/python -m ha_deck.failsafe "Service stopped"; fi'
 Restart=always
 RestartSec=2
 
@@ -212,6 +212,6 @@ systemctl enable ha-deck.service
 systemctl restart ha-deck.service
 echo "==> HA Deck agent $AGENT_ID installed and running (v$PKG_VER)!"
 if [ -z "$EXISTING_HA_TOKEN" ]; then
-  echo "NOTE: Set HA_TOKEN in $SECRETS so the agent can connect directly to Home Assistant."
+  echo "NOTE: Set HA_TOKEN in $SECRETS and run 'systemctl restart ha-deck' to connect to Home Assistant."
 fi
 """

@@ -479,7 +479,7 @@
       title.innerHTML = '<span>Deck &amp; Home Assistant Settings</span>';
       body.innerHTML = `
         <div class="field">
-          <label>Home Assistant URL (used directly by the reTerminal WebSocket)</label>
+          <label>Home Assistant URL (used directly by the agent WebSocket)</label>
           <input id="sHaUrl" value="${esc(h.url || '')}" placeholder="https://home.example.com">
         </div>
         <div class="grid2">

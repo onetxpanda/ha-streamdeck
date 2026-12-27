@@ -96,7 +96,7 @@ THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
     },
 }
 
-# Dark-adapted low-glare palettes for night mode (crit/crit_flash stay full vivid for safety)
+# Dark-adapted low-glare palettes for night mode (crit/crit_flash stay full brightness)
 NIGHT_THEMES: dict[str, dict[str, tuple[int, int, int]]] = {
     "ok": {
         "bg": (7, 34, 16),

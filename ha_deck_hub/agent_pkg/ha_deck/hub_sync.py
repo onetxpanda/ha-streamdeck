@@ -1,14 +1,14 @@
 """Hub sync client for ha-deck agents: live YAML config pull/push + atomic tarball self-updates.
 
 Design:
-- Home Assistant live state/actions remain direct (reTerminal <-> HA Core via HA_TOKEN),
-  so restarting or rebuilding the HA Deck App NEVER interrupts live safety telemetry.
+- Home Assistant live state/actions remain direct (agent <-> HA Core via HA_TOKEN),
+  so restarting or rebuilding the HA Deck App never interrupts live HA state updates.
 - This module maintains a lightweight control connection to the HA Deck App (port 8766):
-  * Persistent SSE stream (/api/agent/events) for sub-second config_updated / code_updated / restart pushes.
+  * Persistent SSE stream (/api/agent/events) for instant config_updated / code_updated / restart pushes.
   * 30-second periodic check-in (/api/agent/checkin) reporting health, serial, code_version, config_hash.
   * Atomic SHA-256-verified tarball self-updater extracting into /opt/ha-deck/releases/<ver>-<sha8>,
     upgrading pip requirements only when requirements.txt changes, atomically flipping /opt/ha-deck/current,
-    and letting systemd restart into the new release (with automatic crash rollback in bootstrap.py).
+    and exiting cleanly so systemd restarts into the new release (with crash rollback in ExecStopPost).
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ class HubSyncClient:
     ) -> bool:
         """Download, verify, unpack, and atomically activate a new agent package tarball."""
         if not self.current_link.is_symlink() and not self.releases_dir.exists():
-            # Not running under bootstrap.py release layout; skip self-overwrite safely
+            # Not running under versioned release symlink layout; skip self-overwrite
             log.debug("Skipping self-update (no release symlink layout at %s)", self.base_dir)
             return False
 
@@ -247,7 +247,7 @@ class HubSyncClient:
                     shutil.rmtree(final_dir, ignore_errors=True)
                 os.replace(staging, final_dir)
 
-                # Record previous release for automatic crash rollback in bootstrap.py
+                # Record previous release for automatic crash rollback in systemd ExecStopPost
                 if self.current_link.is_symlink():
                     try:
                         prev_target = str(self.current_link.resolve())
