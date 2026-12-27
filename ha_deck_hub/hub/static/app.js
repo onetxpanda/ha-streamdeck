@@ -30,7 +30,7 @@
     { id: 'unavailable', label: 'is unavailable', needsVal: false },
     { id: 'summary_is', label: 'summary status is', needsVal: true, summary: true },
   ];
-  const SWATCHES = ['#fb923c', '#38bdf8', '#22c55e', '#eab308', '#ef4444', '#2dd4bf', '#526075', '#ffffff'];
+  const SWATCHES = ['#fb923c', '#38bdf8', '#22c55e', '#eab308', '#ef4444', '#2dd4bf', '#526075', '#ffffff', '#000000'];
   const UNAVAIL = new Set(['unavailable', 'unknown', 'none', '']);
   const POS_NAMES = ['Top 1', 'Top 2', 'Top 3', 'Top 4', 'Bottom 1', 'Bottom 2', 'Bottom 3', 'Bottom 4'];
 
@@ -323,10 +323,11 @@
     </button>`;
   }
 
-  function iconBtnHtml(iconName, dataAttr = '', placeholder = 'Choose icon') {
+  function iconBtnHtml(iconName, dataAttr = '', placeholder = 'Choose icon', iconColor = '') {
     const clean = iconName && !isTpl(iconName) ? iconName : '';
+    const colQ = iconColor && /^#[0-9a-fA-F]{6}$/.test(iconColor) ? `&color=${encodeURIComponent(iconColor)}` : '';
     return `<button type="button" class="icon-pick" ${dataAttr}>
-      ${clean ? `<img src="api/mdi/icon?name=${encodeURIComponent(clean)}" alt="">` : `<span style="width:26px;height:26px;border-radius:5px;background:var(--surface2);display:inline-flex;align-items:center;justify-content:center;color:var(--dim)">+</span>`}
+      ${clean ? `<img src="api/mdi/icon?name=${encodeURIComponent(clean)}${colQ}" alt="">` : `<span style="width:26px;height:26px;border-radius:5px;background:var(--surface2);display:inline-flex;align-items:center;justify-content:center;color:var(--dim)">+</span>`}
       <span>${esc(clean ? clean.replace(/^mdi:/, '') : placeholder)}</span>
     </button>`;
   }
@@ -904,7 +905,7 @@
               <div class="prop-val">
                 ${iconIsTpl ? tplNoteHtml(`key:${idx}:icon`, 'Custom Jinja template', k.icon) : `
                   <div class="row nowrap">
-                    ${iconBtnHtml(k.icon, 'id="btnPickMainIcon"')}
+                    ${iconBtnHtml(k.icon, 'id="btnPickMainIcon"', 'Choose icon', k.fg_color || '')}
                     ${k.icon ? `<button type="button" class="sm ghost" id="btnClearMainIcon">Clear</button>` : ''}
                   </div>
                 `}
@@ -914,6 +915,24 @@
               <div class="prop-key">Default Color</div>
               <div class="prop-val">
                 ${sevIsTpl ? tplNoteHtml(`key:${idx}:sev`, 'Custom Jinja template', k.severity) : sevDotsHtml(k.severity || 'off', 'id="mainSevBar"')}
+              </div>
+            </div>
+            <div class="prop-row">
+              <div class="prop-key">Icon / Text Color</div>
+              <div class="prop-val">
+                <div class="row nowrap">
+                  ${colorPickerHtml(k.fg_color, '#ffffff', 'data-kfg')}
+                  ${k.fg_color ? `<button type="button" class="sm ghost" id="btnClearKFg">Auto</button>` : `<span class="mut" style="font-size:11.5px">Auto</span>`}
+                </div>
+              </div>
+            </div>
+            <div class="prop-row">
+              <div class="prop-key">Background Color</div>
+              <div class="prop-val">
+                <div class="row nowrap">
+                  ${colorPickerHtml(k.bg_color, '#1e293b', 'data-kbg')}
+                  ${k.bg_color ? `<button type="button" class="sm ghost" id="btnClearKBg">Auto</button>` : `<span class="mut" style="font-size:11.5px">Auto</span>`}
+                </div>
               </div>
             </div>
           `}
@@ -1015,6 +1034,12 @@
     if ($('btnPickMainIcon')) $('btnPickMainIcon').onclick = () => openIconPicker(k.icon, (ic) => { if (ic) k.icon = ic; else delete k.icon; setKeyObj(idx, k); rerender(); });
     if ($('btnClearMainIcon')) $('btnClearMainIcon').onclick = () => { delete k.icon; setKeyObj(idx, k); rerender(); };
     $('mainSevBar')?.querySelectorAll('.sdot').forEach(b => b.onclick = () => { k.severity = b.dataset.sev; setKeyObj(idx, k); rerender(); });
+    const kfgC = panel.querySelector('[data-kfg-color]'); if (kfgC) kfgC.oninput = (e) => { k.fg_color = e.target.value; setKeyObj(idx, k); };
+    panel.querySelectorAll('[data-kfg-sw]').forEach(sw => sw.onclick = () => { k.fg_color = sw.dataset.sw; setKeyObj(idx, k); rerender(); });
+    if ($('btnClearKFg')) $('btnClearKFg').onclick = () => { delete k.fg_color; setKeyObj(idx, k); rerender(); };
+    const kbgC = panel.querySelector('[data-kbg-color]'); if (kbgC) kbgC.oninput = (e) => { k.bg_color = e.target.value; setKeyObj(idx, k); };
+    panel.querySelectorAll('[data-kbg-sw]').forEach(sw => sw.onclick = () => { k.bg_color = sw.dataset.sw; setKeyObj(idx, k); rerender(); });
+    if ($('btnClearKBg')) $('btnClearKBg').onclick = () => { delete k.bg_color; setKeyObj(idx, k); rerender(); };
     if ($('chkBlink')) $('chkBlink').onchange = (e) => { k.blink = e.target.checked; setKeyObj(idx, k); };
 
     $('selValMode').onchange = (e) => {
@@ -1064,8 +1089,8 @@
         const titleTxt = r.tap_message || r.value || `${sev.toUpperCase()}${r.icon ? ' · ' + r.icon.replace(/^mdi:/, '') : ''}`;
         return `<div class="acc-item ${open ? 'open' : ''} ${matched ? 'matched' : ''}">
           <div class="acc-summary" data-acc="${key}">
-            <span class="acc-dot" style="background:${SEV_COLORS[sev] || '#64748b'}"></span>
-            ${r.icon ? `<img class="acc-icon" src="api/mdi/icon?name=${encodeURIComponent(r.icon)}" alt="">` : ''}
+            <span class="acc-dot" style="background:${r.bg_color || SEV_COLORS[sev] || '#64748b'}"></span>
+            ${r.icon ? `<img class="acc-icon" src="api/mdi/icon?name=${encodeURIComponent(r.icon)}${r.fg_color ? `&color=${encodeURIComponent(r.fg_color)}` : ''}" alt="">` : ''}
             <div class="acc-main">
               <div class="acc-title">${esc(titleTxt)}</div>
               <div class="acc-desc">${esc(describeCondition(r.when))}</div>
@@ -1087,8 +1112,26 @@
                   <div class="prop-key">Override Icon</div>
                   <div class="prop-val">
                     <div class="row nowrap">
-                      ${iconBtnHtml(r.icon, `data-ricon="${ri}"`, 'Keep default')}
+                      ${iconBtnHtml(r.icon, `data-ricon="${ri}"`, 'Keep default', r.fg_color || '')}
                       ${r.icon ? `<button type="button" class="sm ghost" data-rclricon="${ri}">Clear</button>` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div class="prop-row">
+                  <div class="prop-key">Icon / Text Color</div>
+                  <div class="prop-val">
+                    <div class="row nowrap">
+                      ${colorPickerHtml(r.fg_color, '#ffffff', 'data-rfg')}
+                      ${r.fg_color ? `<button type="button" class="sm ghost" data-rclrfg="${ri}">Auto</button>` : `<span class="mut" style="font-size:11.5px">Auto</span>`}
+                    </div>
+                  </div>
+                </div>
+                <div class="prop-row">
+                  <div class="prop-key">Background Color</div>
+                  <div class="prop-val">
+                    <div class="row nowrap">
+                      ${colorPickerHtml(r.bg_color, '#1e293b', 'data-rbg')}
+                      ${r.bg_color ? `<button type="button" class="sm ghost" data-rclrbg="${ri}">Auto</button>` : `<span class="mut" style="font-size:11.5px">Auto</span>`}
                     </div>
                   </div>
                 </div>
@@ -1142,6 +1185,12 @@
         panel.querySelector(`[data-ricon="${ri}"]`).onclick = () => openIconPicker(r.icon, (ic) => { if (ic) r.icon = ic; else delete r.icon; setKeyObj(idx, k); rerender(); });
         const clr = panel.querySelector(`[data-rclricon="${ri}"]`);
         if (clr) clr.onclick = () => { delete r.icon; setKeyObj(idx, k); rerender(); };
+        const rfgC = panel.querySelector('[data-rfg-color]'); if (rfgC) rfgC.oninput = (e) => { r.fg_color = e.target.value; setKeyObj(idx, k); };
+        panel.querySelectorAll('[data-rfg-sw]').forEach(sw => sw.onclick = () => { r.fg_color = sw.dataset.sw; setKeyObj(idx, k); rerender(); });
+        const clrfg = panel.querySelector(`[data-rclrfg="${ri}"]`); if (clrfg) clrfg.onclick = () => { delete r.fg_color; setKeyObj(idx, k); rerender(); };
+        const rbgC = panel.querySelector('[data-rbg-color]'); if (rbgC) rbgC.oninput = (e) => { r.bg_color = e.target.value; setKeyObj(idx, k); };
+        panel.querySelectorAll('[data-rbg-sw]').forEach(sw => sw.onclick = () => { r.bg_color = sw.dataset.sw; setKeyObj(idx, k); rerender(); });
+        const clrbg = panel.querySelector(`[data-rclrbg="${ri}"]`); if (clrbg) clrbg.onclick = () => { delete r.bg_color; setKeyObj(idx, k); rerender(); };
         panel.querySelector(`[data-rtap="${ri}"]`).oninput = (e) => { if (e.target.value) r.tap_message = e.target.value; else delete r.tap_message; setKeyObj(idx, k); };
         const rblk = panel.querySelector(`[data-rblink="${ri}"]`);
         if (rblk) rblk.onchange = (e) => { r.blink = e.target.checked; setKeyObj(idx, k); };
