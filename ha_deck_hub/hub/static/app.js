@@ -1778,6 +1778,7 @@
             <div class="prop-row"><div class="prop-key">Night · <b id="vNBri">${esc(d.night_brightness ?? 12)}%</b>${isNightNow ? activeBadge : ''}</div><div class="prop-val"><input id="sNBri" type="range" min="1" max="100" value="${esc(d.night_brightness ?? 12)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Night Touch Wake · <b id="vWBri">${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}%</b></div><div class="prop-val"><input id="sWBri" type="range" min="5" max="100" value="${esc(d.night_wake_brightness ?? d.wake_brightness ?? 55)}" style="width:100%"></div></div>
             <div class="prop-row"><div class="prop-key">Critical Alert · <b id="vCBri">${esc(d.crit_brightness ?? 75)}%</b>${isCritBreakout ? activeBadge : ''}</div><div class="prop-val"><input id="sCBri" type="range" min="10" max="100" value="${esc(d.crit_brightness ?? 75)}" style="width:100%"></div></div>
+            <div class="prop-row"><div class="prop-key">Dark Night Palette</div><div class="prop-val"><label class="row" style="gap:6px; cursor:pointer; font-size:12.5px"><input type="checkbox" id="chkNightPalette" ${d.night_palette !== false ? 'checked' : ''}> Use dark low-glare colors in Night Mode</label></div></div>
           </div>
         </div>
 
@@ -1808,6 +1809,7 @@
     $('sNBri').oninput = (e) => { d.night_brightness = Number(e.target.value); $('vNBri').textContent = `${d.night_brightness}%`; syncParsedToYaml(); };
     $('sWBri').oninput = (e) => { d.night_wake_brightness = Number(e.target.value); $('vWBri').textContent = `${d.night_wake_brightness}%`; syncParsedToYaml(); };
     $('sCBri').oninput = (e) => { d.crit_brightness = Number(e.target.value); $('vCBri').textContent = `${d.crit_brightness}%`; syncParsedToYaml(); };
+    $('chkNightPalette').onchange = (e) => { d.night_palette = e.target.checked; syncParsedToYaml(); };
     $('sHaUrl').oninput = (e) => { h.url = e.target.value; syncParsedToYaml(); };
     $('sHold').oninput = (e) => { d.hold_ms = Number(e.target.value); syncParsedToYaml(); };
     $('sStale').oninput = (e) => { h.stale_timeout_seconds = Number(e.target.value); syncParsedToYaml(); };

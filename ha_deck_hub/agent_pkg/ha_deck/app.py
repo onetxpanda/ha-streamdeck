@@ -872,10 +872,11 @@ class HADeckApp:
         night_woken = now_m < self._night_wake_until or adjust_active
 
         effective_night = bool(want_night and not any_crit)
+        use_night_palette = bool(effective_night and deck_cfg.get("night_palette", True))
         if effective_night != self._night_mode_active:
             self._night_mode_active = effective_night
             self._invalidate_render_cache()
-            log.info("Night mode %s (crit=%s)", "ON" if effective_night else "OFF", any_crit)
+            log.info("Night mode %s (crit=%s, palette=%s)", "ON" if effective_night else "OFF", any_crit, use_night_palette)
 
         if any_crit and want_night:
             target_b = int(deck_cfg.get("crit_brightness", max(70, self.brightness)))
@@ -891,13 +892,13 @@ class HADeckApp:
         self._apply_brightness(target_b)
 
         for key_idx, spec in enumerate(key_specs):
-            self._push_key(key_idx, spec, night_mode=effective_night)
-        self._push_infobar(bar_spec, night_mode=effective_night)
+            self._push_key(key_idx, spec, night_mode=use_night_palette)
+        self._push_infobar(bar_spec, night_mode=use_night_palette)
 
         # Render touch RGB LEDs (left = 0, right = 1)
         if adjust_active:
             # Cool blue on left (-), warm orange on right (+)
-            scale = 0.45 if effective_night else 1.0
+            scale = 0.45 if use_night_palette else 1.0
             self._push_led(0, int(40 * scale), int(150 * scale), int(255 * scale))
             self._push_led(1, int(255 * scale), int(110 * scale), int(20 * scale))
         else:
@@ -910,14 +911,14 @@ class HADeckApp:
                         r, g, b = parse_hex_color(c_str, (0, 0, 0))
                     else:
                         sev = normalize_severity(self.engine.render(tcfg.get("severity", bar_spec.severity), ctx), default="off")
-                        r, g, b = severity_led_rgb(sev, self._flash_phase, night_mode=effective_night)
+                        r, g, b = severity_led_rgb(sev, self._flash_phase, night_mode=use_night_palette)
                 else:
                     sev = (
                         normalize_severity(self.engine.render(led_cfg.get("severity", bar_spec.severity), ctx), default="off")
                         if isinstance(led_cfg, dict)
                         else bar_spec.severity
                     )
-                    r, g, b = severity_led_rgb(sev, self._flash_phase, night_mode=effective_night)
+                    r, g, b = severity_led_rgb(sev, self._flash_phase, night_mode=use_night_palette)
                 self._push_led(tidx, r, g, b)
 
         self._last_render_ok_mono = time.monotonic()

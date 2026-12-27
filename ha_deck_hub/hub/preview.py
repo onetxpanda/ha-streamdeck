@@ -176,10 +176,11 @@ class DeckPreviewer:
         # Evaluate night mode (crit breaks out unless explicitly overridden in UI toggle)
         eval_night = resolve_night_mode(deck_cfg, ha_states, self.engine, ctx)
         effective_night = bool(eval_night and not any_crit) if night_mode_override is None else bool(night_mode_override)
+        use_night_palette = bool(effective_night and deck_cfg.get("night_palette", True))
 
         keys_out: list[dict[str, Any]] = []
         for idx, configured, spec, meta in key_specs:
-            img = self.renderer.render_key(spec, flash_phase=False, night_mode=effective_night)
+            img = self.renderer.render_key(spec, flash_phase=False, night_mode=use_night_palette)
             keys_out.append({
                 "index": idx,
                 "configured": configured,
@@ -187,12 +188,12 @@ class DeckPreviewer:
                 "evaluated": meta,
             })
 
-        bar_img = self.renderer.render_infobar(bar_spec, flash_phase=False, night_mode=effective_night)
+        bar_img = self.renderer.render_infobar(bar_spec, flash_phase=False, night_mode=use_night_palette)
 
         # Evaluate touch LEDs
         led_cfg = cfg.get("touch_leds") if isinstance(cfg.get("touch_leds"), dict) else {}
         led_sev = normalize_severity(self._eval_str(led_cfg.get("severity", bar_sev), ctx, bar_sev), default=bar_sev)
-        r, g, b = severity_led_rgb(led_sev, pulse_phase=False, night_mode=effective_night)
+        r, g, b = severity_led_rgb(led_sev, pulse_phase=False, night_mode=use_night_palette)
 
         return {
             "ok": True,
