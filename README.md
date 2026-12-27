@@ -14,4 +14,4 @@ Home Assistant App (add-on) and self-updating agent for **Elgato Stream Deck Neo
 
 ## Installing the App Repository
 
-Add `https://github.com/onetxpanda/ha-deck` as a custom App repository in Home Assistant (**Settings → Apps → App Store → Repositories**), install **HA Deck**, and open its Ingress UI to pair a device with the 1-line installer.
+Add `https://github.com/onetxpanda/ha-streamdeck` as a custom App repository in Home Assistant (**Settings → Apps → App Store → Repositories**), install **HA Deck**, and open its Ingress UI to pair a device with the 1-line installer.
