@@ -753,7 +753,7 @@ class HADeckApp:
             spec = self._build_key_spec(self.page_index, key_idx, kcfg, ctx)
             if spec.severity == "crit":
                 any_crit = True
-            if spec.blink and spec.severity in ("crit", "warn"):
+            if spec.blink:
                 any_blink = True
             key_specs.append(spec)
 

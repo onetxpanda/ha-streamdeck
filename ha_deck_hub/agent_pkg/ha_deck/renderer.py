@@ -203,6 +203,14 @@ def parse_hex_color(value: Any, fallback: tuple[int, int, int]) -> tuple[int, in
     return fallback
 
 
+def _blend_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
+    return (
+        int(round(c1[0] + (c2[0] - c1[0]) * factor)),
+        int(round(c1[1] + (c2[1] - c1[1]) * factor)),
+        int(round(c1[2] + (c2[2] - c1[2]) * factor)),
+    )
+
+
 def _flash_theme_key(severity: str, blink: bool, flash_phase: bool) -> str:
     if blink and flash_phase:
         if severity == "crit":
@@ -576,6 +584,10 @@ class NeoRenderer:
         bg = parse_hex_color(spec.bg_color, theme["bg"])
         border = parse_hex_color(spec.accent_color, theme["border"]) if spec.accent_color else theme["border"]
         accent = parse_hex_color(spec.accent_color, theme["accent"])
+        if spec.blink and flash_phase and theme_key not in ("crit_flash", "warn_flash"):
+            boost = 0.32 if night_mode else 0.42
+            bg = _blend_rgb(bg, (255, 255, 255), boost)
+            border = _blend_rgb(border, (255, 255, 255), 0.6)
         title_fg = parse_hex_color(spec.fg_color, theme["title"]) if spec.fg_color else theme["title"]
         value_fg = parse_hex_color(spec.fg_color, theme["value"])
         sub_fg = theme["sub"]

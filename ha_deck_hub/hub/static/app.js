@@ -903,16 +903,14 @@
               </div>
             </div>
           `}
-          ${(k.summary_entity || ['warn', 'crit'].includes((k.severity || 'off').toLowerCase())) ? `
-            <div class="prop-row">
-              <div class="prop-key">Alert Flash</div>
-              <div class="prop-val">
-                <label class="row" style="gap:6px; cursor:pointer; font-size:12.5px">
-                  <input type="checkbox" id="chkBlink" ${k.blink !== false && (k.blink || k.summary_entity) ? 'checked' : ''}> ${k.summary_entity ? 'Flash key on warning/critical alerts' : `Flash ${(k.severity || '').toLowerCase() === 'warn' ? 'warning' : 'critical'} alert`}
-                </label>
-              </div>
+          <div class="prop-row">
+            <div class="prop-key">Flash</div>
+            <div class="prop-val">
+              <label class="row" style="gap:6px; cursor:pointer; font-size:12.5px">
+                <input type="checkbox" id="chkBlink" ${k.blink ? 'checked' : ''}> Flash key background
+              </label>
             </div>
-          ` : ''}
+          </div>
         </div>
       </div>
 
@@ -1081,12 +1079,10 @@
                   </div>
                 </div>
                 <div class="prop-row"><div class="prop-key">Tap Message</div><div class="prop-val"><input data-rtap="${ri}" value="${esc(r.tap_message || '')}" placeholder="Shown on lower display when key is tapped"></div></div>
-                ${(sev === 'crit' || sev === 'warn') ? `
-                  <div class="prop-row">
-                    <div class="prop-key">Alert Flash</div>
-                    <div class="prop-val"><label class="row" style="gap:6px; cursor:pointer"><input type="checkbox" data-rblink="${ri}" ${r.blink ? 'checked' : ''}> Flash ${sev === 'warn' ? 'warning' : 'critical'} alert</label></div>
-                  </div>
-                ` : ''}
+                <div class="prop-row">
+                  <div class="prop-key">Flash</div>
+                  <div class="prop-val"><label class="row" style="gap:6px; cursor:pointer"><input type="checkbox" data-rblink="${ri}" ${r.blink ? 'checked' : ''}> Flash key background</label></div>
+                </div>
               </div>
             </div>
           </div>` : ''}
