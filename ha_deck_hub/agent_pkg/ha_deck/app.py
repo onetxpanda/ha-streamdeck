@@ -642,7 +642,7 @@ class HADeckApp:
 
         auth_err = self.ha.auth_error if self.ha else "missing_token"
         reason = (self.ha.disconnect_reason if self.ha else "no_client") or "offline"
-        age_str = format_age(self.ha.stale_age_s if self.ha else None)
+        stale_age = self.ha.stale_age_s if self.ha else None
 
         if auth_err == "missing_token":
             sev = "warn"
@@ -652,9 +652,18 @@ class HADeckApp:
             sev = "warn"
             bar_text = "Home Assistant starting…"
             blink = False
+        elif reason == "starting" and not auth_err:
+            sev = "info"
+            bar_text = "Connecting…"
+            blink = False
         else:
             sev = "crit"
-            bar_text = "HA auth failed" if auth_err else f"No HA link ({age_str})"
+            if auth_err:
+                bar_text = "HA auth failed"
+            elif stale_age is None:
+                bar_text = "No HA link"
+            else:
+                bar_text = f"No HA link ({format_age(stale_age)})"
             blink = True
 
         cards = [
