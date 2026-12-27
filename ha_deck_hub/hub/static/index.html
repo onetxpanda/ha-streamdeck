@@ -116,11 +116,21 @@
   .picker-btn .p-sub { font-size: 11px; color: var(--muted); font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; }
   .picker-btn .p-state { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--card); color: #93c5fd; flex-shrink: 0; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* Rule & item cards */
-  .item-card { background: var(--card2); border: 1px solid var(--border); border-radius: 9px; padding: 10px 11px; margin-bottom: 8px; }
+  /* Rule & condition cards — spacious full-width layout (no cramped single-line squish) */
+  .item-card { background: var(--card2); border: 1px solid var(--border); border-radius: 9px; padding: 11px 12px; margin-bottom: 10px; }
   .item-card:last-child { margin-bottom: 0; }
-  .cond-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(90px, .8fr) minmax(110px, .9fr) minmax(85px, .8fr) auto; gap: 6px; align-items: center; margin-bottom: 6px; }
-  @media (max-width: 780px) { .cond-row { grid-template-columns: 1fr 1fr; } }
+  .item-card.matched { border-color: #16a34a; box-shadow: inset 3px 0 0 #22c55e; }
+  .cond-card { background: #0a1020; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; margin-bottom: 7px; }
+  .cond-card.matched { border-color: #166534; }
+  .cond-top { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+  .cond-top .picker-btn { flex: 1; min-width: 0; }
+  .cond-bottom { display: grid; grid-template-columns: 1.15fr 1fr 1.15fr; gap: 8px; align-items: center; }
+  .cond-bottom label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
+  .cond-bottom select, .cond-bottom input { width: 100%; padding: 6px 8px; font-size: 12.5px; }
+  .cond-subgroup { border-left: 3px solid #38bdf8; background: rgba(56, 189, 248, 0.04); border-radius: 0 8px 8px 0; padding: 9px 10px; margin: 7px 0; }
+  .match-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); background: #0a1020; }
+  .match-pill.yes { color: #86efac; border-color: #166534; background: #052e16; }
+  @media (max-width: 720px) { .cond-bottom { grid-template-columns: 1fr; } }
 
   /* Legacy template pill banner */
   .tpl-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #1e293b; border: 1px dashed #475569; border-radius: 8px; padding: 7px 10px; font-size: 12px; color: #cbd5e1; margin-bottom: 6px; }

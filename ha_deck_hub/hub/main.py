@@ -223,6 +223,20 @@ class HADeckHub:
         q = (request.query.get("q") or "").strip().lower()
         domain_filter = (request.query.get("domain") or "").strip().lower()
         states = await self.ha.get_states(max_age_s=5.0)
+        domain_options: dict[str, list[str]] = {
+            "binary_sensor": ["on", "off"],
+            "light": ["on", "off"],
+            "switch": ["on", "off"],
+            "input_boolean": ["on", "off"],
+            "fan": ["on", "off"],
+            "automation": ["on", "off"],
+            "lock": ["locked", "unlocked", "locking", "unlocking", "jammed"],
+            "cover": ["open", "closed", "opening", "closing"],
+            "sun": ["above_horizon", "below_horizon"],
+            "person": ["home", "not_home"],
+            "device_tracker": ["home", "not_home"],
+            "media_player": ["playing", "paused", "idle", "off", "standby"],
+        }
         items = []
         for eid, st in states.items():
             dom = eid.split(".", 1)[0]
@@ -232,16 +246,44 @@ class HADeckHub:
             fn = str(attrs.get("friendly_name") or "")
             if q and q not in eid.lower() and q not in fn.lower():
                 continue
-            attr_keys = [
-                k for k in attrs.keys()
-                if k not in ("friendly_name", "icon", "entity_picture", "supported_features", "attribution")
-            ][:20]
+            attr_keys = []
+            attr_values: dict[str, str] = {}
+            attr_options: dict[str, list[str]] = {}
+            for ak, av in attrs.items():
+                if ak in ("friendly_name", "icon", "entity_picture", "supported_features", "attribution"):
+                    continue
+                if len(attr_keys) >= 20:
+                    break
+                attr_keys.append(ak)
+                if isinstance(av, (str, int, float, bool)) or av is None:
+                    attr_values[ak] = "" if av is None else str(av)[:40]
+            if dom == "climate":
+                attr_options["hvac_action"] = ["heating", "cooling", "idle", "fan", "drying", "off"]
+                if isinstance(attrs.get("preset_modes"), list):
+                    attr_options["preset_mode"] = [str(x) for x in attrs["preset_modes"]]
+                if isinstance(attrs.get("fan_modes"), list):
+                    attr_options["fan_mode"] = [str(x) for x in attrs["fan_modes"]]
+                if "fan" in attrs:
+                    attr_options["fan"] = ["on", "off", "auto"]
+            opts: list[str] = []
+            if isinstance(attrs.get("options"), list):
+                opts = [str(x) for x in attrs["options"]]
+            elif dom == "climate" and isinstance(attrs.get("hvac_modes"), list):
+                opts = [str(x) for x in attrs["hvac_modes"]]
+            elif dom in domain_options:
+                opts = list(domain_options[dom])
+            cur_state = str(st.get("state") if st.get("state") is not None else "")
+            if cur_state and cur_state not in ("unknown", "unavailable") and cur_state not in opts and len(opts) > 0:
+                opts.append(cur_state)
             items.append({
                 "entity_id": eid,
                 "domain": dom,
                 "name": fn,
-                "state": str(st.get("state") if st.get("state") is not None else ""),
+                "state": cur_state,
                 "attrs": attr_keys,
+                "attr_values": attr_values,
+                "attr_options": attr_options,
+                "options": opts[:20],
             })
         items.sort(key=lambda x: x["entity_id"])
         return web.json_response({"entities": items, "total": len(states)})

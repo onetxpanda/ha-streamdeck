@@ -14,9 +14,10 @@
   ];
 
   const OPERATORS = [
-    { id: 'eq', label: 'equals', needsVal: true },
-    { id: 'ne', label: 'does not equal', needsVal: true },
-    { id: 'in', label: 'is one of (csv)', needsVal: true },
+    { id: 'eq', label: 'is', needsVal: true },
+    { id: 'ne', label: 'is not', needsVal: true },
+    { id: 'in', label: 'is one of', needsVal: true },
+    { id: 'not_in', label: 'is not one of', needsVal: true },
     { id: 'contains', label: 'contains', needsVal: true },
     { id: 'gt', label: '>', needsVal: true },
     { id: 'gte', label: '>=', needsVal: true },
@@ -24,7 +25,7 @@
     { id: 'lte', label: '<=', needsVal: true },
     { id: 'available', label: 'is available', needsVal: false },
     { id: 'unavailable', label: 'is unavailable', needsVal: false },
-    { id: 'summary_is', label: 'summary severity is', needsVal: true, summary: true },
+    { id: 'summary_is', label: 'summary status is', needsVal: true, summary: true },
   ];
 
   const SWATCHES = ['#fb923c', '#38bdf8', '#22c55e', '#eab308', '#ef4444', '#a855f7', '#475569', '#ffffff'];
@@ -313,6 +314,49 @@
     </div>`;
   }
 
+  const UNAVAIL = new Set(['unavailable', 'unknown', 'none', '']);
+
+  function evalConditionLocal(cond) {
+    if (!cond || typeof cond !== 'object') return false;
+    if (Array.isArray(cond.conditions)) {
+      const sub = cond.conditions.filter(c => c && typeof c === 'object');
+      if (!sub.length) return false;
+      return cond.match === 'any' ? sub.some(evalConditionLocal) : sub.every(evalConditionLocal);
+    }
+    const eid = String(cond.entity || '').trim();
+    if (!eid) return false;
+    const ent = state.entityMap[eid];
+    const op = String(cond.op || 'eq').toLowerCase();
+    const isAvail = Boolean(ent && !UNAVAIL.has(String(ent.state ?? '').trim().toLowerCase()));
+    if (op === 'available') return isAvail;
+    if (op === 'unavailable') return !isAvail;
+    if (op === 'summary_is') {
+      if (!isAvail) return String(cond.value || '').toLowerCase() === 'warn';
+      const sev = String(ent.state || '').split('|')[0].trim().toLowerCase();
+      return sev === String(cond.value || '').toLowerCase();
+    }
+    if (!ent) return op === 'ne';
+    const actual = cond.attribute ? (ent.attr_values?.[cond.attribute] ?? '') : String(ent.state ?? '');
+    const actualS = String(actual).trim().toLowerCase();
+    const expS = String(cond.value ?? '').trim().toLowerCase();
+    if (op === 'eq') return actualS === expS || (actualS !== '' && expS !== '' && !isNaN(Number(actualS)) && !isNaN(Number(expS)) && Number(actualS) === Number(expS));
+    if (op === 'ne') return !(actualS === expS || (actualS !== '' && expS !== '' && !isNaN(Number(actualS)) && !isNaN(Number(expS)) && Number(actualS) === Number(expS)));
+    if (op === 'in') return expS.split(',').map(x => x.trim()).filter(Boolean).includes(actualS);
+    if (op === 'not_in') return !expS.split(',').map(x => x.trim()).filter(Boolean).includes(actualS);
+    if (op === 'contains') return actualS.includes(expS);
+    const fa = Number(actualS), fe = Number(expS);
+    if (actualS === '' || expS === '' || isNaN(fa) || isNaN(fe)) return false;
+    if (op === 'gt') return fa > fe;
+    if (op === 'gte') return fa >= fe;
+    if (op === 'lt') return fa < fe;
+    if (op === 'lte') return fa <= fe;
+    return false;
+  }
+
+  function matchPillHtml(matched) {
+    return `<span class="match-pill ${matched ? 'yes' : ''}">${matched ? '● Matches now' : '○ Not matching'}</span>`;
+  }
+
   function normalizeCondGroup(cond) {
     if (!cond || typeof cond !== 'object') {
       return { match: 'all', conditions: [{ entity: '', op: 'eq', value: 'on' }] };
@@ -328,53 +372,105 @@
 
   function simplifyCondGroup(grp) {
     const list = (grp.conditions || []).filter(c => c && typeof c === 'object');
-    if (list.length === 1) return list[0];
+    if (list.length === 1 && !Array.isArray(list[0].conditions)) return list[0];
     return { match: grp.match === 'any' ? 'any' : 'all', conditions: list };
   }
 
-  function renderConditionGroupHtml(cond, prefix) {
+  function valueOptionsFor(ent, attr, op) {
+    if (!ent) return [];
+    if (op !== 'eq' && op !== 'ne') return [];
+    if (attr) return ent.attr_options?.[attr] || [];
+    return ent.options || [];
+  }
+
+  function renderConditionGroupHtml(cond, prefix, depth = 0) {
     const grp = normalizeCondGroup(cond);
+    const grpMatched = evalConditionLocal(grp);
     return `
-      <div class="row between" style="margin-bottom:6px">
+      <div class="row between" style="margin-bottom:7px">
         <div class="row" style="gap:6px">
-          <span class="mut" style="font-size:12px">When</span>
+          <span class="mut" style="font-size:12px; font-weight:600">${depth === 0 ? 'When' : 'Sub-group:'}</span>
           ${grp.conditions.length > 1 ? `
-            <select data-cg-match="${prefix}" style="padding:3px 7px; font-size:12px">
+            <select data-cg-match="${prefix}" style="padding:3px 8px; font-size:12px">
               <option value="all" ${grp.match === 'all' ? 'selected' : ''}>ALL match (AND)</option>
               <option value="any" ${grp.match === 'any' ? 'selected' : ''}>ANY matches (OR)</option>
             </select>
           ` : ''}
+          ${depth === 0 ? matchPillHtml(grpMatched) : ''}
         </div>
-        <button type="button" class="xs" data-cg-add="${prefix}">+ Condition</button>
+        <div class="row" style="gap:5px">
+          <button type="button" class="xs" data-cg-add="${prefix}">+ Condition</button>
+          ${depth < 1 ? `<button type="button" class="xs" data-cg-addgrp="${prefix}" title="Add nested AND/OR group">+ Group</button>` : ''}
+        </div>
       </div>
       ${grp.conditions.map((c, ci) => {
+        if (Array.isArray(c.conditions)) {
+          return `<div class="cond-subgroup">
+            <div class="row between" style="margin-bottom:4px">
+              ${matchPillHtml(evalConditionLocal(c))}
+              <button type="button" class="xs bad" data-cg-del="${prefix}:${ci}" ${grp.conditions.length <= 1 ? 'disabled' : ''}>Remove Group</button>
+            </div>
+            ${renderConditionGroupHtml(c, `${prefix}_g${ci}`, depth + 1)}
+          </div>`;
+        }
         const e = c.entity ? state.entityMap[c.entity] : null;
         const attrs = e?.attrs || [];
-        const opObj = OPERATORS.find(o => o.id === (c.op || 'eq')) || OPERATORS[0];
+        const op = c.op || 'eq';
+        const opObj = OPERATORS.find(o => o.id === op) || OPERATORS[0];
+        const curLive = e ? (c.attribute ? (e.attr_values?.[c.attribute] ?? '') : e.state) : '';
+        const smartOpts = valueOptionsFor(e, c.attribute, op);
+        const curValStr = String(c.value ?? '');
+        const valInOpts = smartOpts.length > 0 && (curValStr === '' || smartOpts.includes(curValStr));
         let valHtml = '';
         if (!opObj.needsVal) {
-          valHtml = '<span class="mut" style="font-size:11.5px">—</span>';
+          valHtml = `<div class="mut" style="font-size:12px; padding:6px 2px">No value needed</div>`;
         } else if (opObj.summary) {
-          valHtml = `<select data-cg-val="${prefix}:${ci}" style="padding:5px 7px; font-size:12px">
-            <option value="crit" ${c.value === 'crit' ? 'selected' : ''}>crit</option>
-            <option value="warn" ${c.value === 'warn' ? 'selected' : ''}>warn</option>
-            <option value="ok" ${c.value === 'ok' ? 'selected' : ''}>ok</option>
+          valHtml = `<select data-cg-val="${prefix}:${ci}">
+            <option value="crit" ${curValStr === 'crit' ? 'selected' : ''}>Critical (crit)</option>
+            <option value="warn" ${curValStr === 'warn' ? 'selected' : ''}>Warning (warn)</option>
+            <option value="ok" ${curValStr === 'ok' ? 'selected' : ''}>OK (ok)</option>
+          </select>`;
+        } else if (valInOpts) {
+          valHtml = `<select data-cg-val="${prefix}:${ci}" data-cg-smart="1">
+            ${smartOpts.map(o => `<option value="${esc(o)}" ${curValStr === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            <option value="__custom__">Custom value…</option>
           </select>`;
         } else {
-          valHtml = `<input data-cg-val="${prefix}:${ci}" value="${esc(c.value ?? '')}" placeholder="value" style="padding:5px 8px; font-size:12px">`;
+          const ph = op === 'in' || op === 'not_in'
+            ? 'comma-separated (e.g. heating, cooling)'
+            : (curLive ? `e.g. ${curLive}` : 'Enter value…');
+          valHtml = `<input data-cg-val="${prefix}:${ci}" value="${esc(curValStr)}" placeholder="${esc(ph)}">`;
         }
-        return `<div class="cond-row">
-          ${entityBtnHtml(c.entity, 'Choose entity…', `data-cg-ent="${prefix}:${ci}"`)}
-          <select data-cg-attr="${prefix}:${ci}" style="padding:5px 7px; font-size:12px" title="Entity state or attribute">
-            <option value="">(State)</option>
-            ${attrs.map(a => `<option value="${esc(a)}" ${c.attribute === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
-            ${c.attribute && !attrs.includes(c.attribute) ? `<option value="${esc(c.attribute)}" selected>${esc(c.attribute)}</option>` : ''}
-          </select>
-          <select data-cg-op="${prefix}:${ci}" style="padding:5px 7px; font-size:12px">
-            ${OPERATORS.map(o => `<option value="${o.id}" ${(c.op || 'eq') === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
-          </select>
-          ${valHtml}
-          <button type="button" class="xs bad" data-cg-del="${prefix}:${ci}" ${grp.conditions.length <= 1 ? 'disabled' : ''}>×</button>
+        const leafMatched = evalConditionLocal(c);
+        return `<div class="cond-card ${leafMatched ? 'matched' : ''}">
+          <div class="cond-top">
+            ${entityBtnHtml(c.entity, 'Choose Home Assistant entity…', `data-cg-ent="${prefix}:${ci}"`)}
+            <button type="button" class="xs bad" data-cg-del="${prefix}:${ci}" ${grp.conditions.length <= 1 ? 'disabled' : ''} title="Remove condition">×</button>
+          </div>
+          <div class="cond-bottom">
+            <div>
+              <label>Check</label>
+              <select data-cg-attr="${prefix}:${ci}">
+                <option value="">State${e ? ` (now: ${esc(String(e.state).slice(0, 18))})` : ''}</option>
+                ${attrs.map(a => {
+                  const av = e?.attr_values?.[a];
+                  const label = av !== undefined && av !== '' ? `${a} (${av.slice(0, 14)})` : a;
+                  return `<option value="${esc(a)}" ${c.attribute === a ? 'selected' : ''}>${esc(label)}</option>`;
+                }).join('')}
+                ${c.attribute && !attrs.includes(c.attribute) ? `<option value="${esc(c.attribute)}" selected>${esc(c.attribute)}</option>` : ''}
+              </select>
+            </div>
+            <div>
+              <label>Condition</label>
+              <select data-cg-op="${prefix}:${ci}">
+                ${OPERATORS.map(o => `<option value="${o.id}" ${op === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label>Value</label>
+              ${valHtml}
+            </div>
+          </div>
         </div>`;
       }).join('')}
     `;
@@ -387,6 +483,7 @@
         const g = normalizeCondGroup(getCond());
         g.match = e.target.value;
         setCond(simplifyCondGroup(g));
+        rerender();
       };
     }
     const addBtn = container.querySelector(`[data-cg-add="${prefix}"]`);
@@ -398,14 +495,49 @@
         rerender();
       };
     }
+    const addGrpBtn = container.querySelector(`[data-cg-addgrp="${prefix}"]`);
+    if (addGrpBtn) {
+      addGrpBtn.onclick = () => {
+        const g = normalizeCondGroup(getCond());
+        g.conditions.push({ match: 'all', conditions: [{ entity: '', op: 'eq', value: 'on' }, { entity: '', op: 'eq', value: 'on' }] });
+        setCond(simplifyCondGroup(g));
+        rerender();
+      };
+    }
+    const curGrp = normalizeCondGroup(getCond());
+    curGrp.conditions.forEach((c, ci) => {
+      if (Array.isArray(c.conditions)) {
+        wireConditionGroup(
+          container,
+          `${prefix}_g${ci}`,
+          () => normalizeCondGroup(getCond()).conditions[ci],
+          (nc) => {
+            const g = normalizeCondGroup(getCond());
+            g.conditions[ci] = normalizeCondGroup(nc);
+            setCond(simplifyCondGroup(g));
+          },
+          rerender,
+        );
+      }
+    });
     container.querySelectorAll(`[data-cg-ent^="${prefix}:"]`).forEach(btn => {
-      const ci = Number(btn.dataset.cgEnt.split(':').pop());
+      if (btn.dataset.cgEnt.slice(0, prefix.length + 1) !== `${prefix}:`) return;
+      const rest = btn.dataset.cgEnt.slice(prefix.length + 1);
+      if (rest.includes(':')) return;
+      const ci = Number(rest);
       btn.onclick = () => {
         const g = normalizeCondGroup(getCond());
         openEntityPicker(g.conditions[ci].entity, {
           onSelect: (eid) => {
             g.conditions[ci].entity = eid;
             delete g.conditions[ci].attribute;
+            const ent = state.entityMap[eid];
+            const opts = valueOptionsFor(ent, null, g.conditions[ci].op || 'eq');
+            if (opts.length && !opts.includes(String(g.conditions[ci].value ?? ''))) {
+              g.conditions[ci].value = opts[0];
+            } else if (!opts.length && ent?.state && !UNAVAIL.has(String(ent.state).toLowerCase())) {
+              g.conditions[ci].value = ent.state;
+            }
             setCond(simplifyCondGroup(g));
             rerender();
           },
@@ -413,16 +545,26 @@
       };
     });
     container.querySelectorAll(`[data-cg-attr^="${prefix}:"]`).forEach(sel => {
-      const ci = Number(sel.dataset.cgAttr.split(':').pop());
+      const rest = sel.dataset.cgAttr.slice(prefix.length + 1);
+      if (rest.includes(':')) return;
+      const ci = Number(rest);
       sel.onchange = (e) => {
         const g = normalizeCondGroup(getCond());
         if (e.target.value) g.conditions[ci].attribute = e.target.value;
         else delete g.conditions[ci].attribute;
+        const ent = state.entityMap[g.conditions[ci].entity];
+        const opts = valueOptionsFor(ent, g.conditions[ci].attribute, g.conditions[ci].op || 'eq');
+        if (opts.length && !opts.includes(String(g.conditions[ci].value ?? ''))) {
+          g.conditions[ci].value = opts[0];
+        }
         setCond(simplifyCondGroup(g));
+        rerender();
       };
     });
     container.querySelectorAll(`[data-cg-op^="${prefix}:"]`).forEach(sel => {
-      const ci = Number(sel.dataset.cgOp.split(':').pop());
+      const rest = sel.dataset.cgOp.slice(prefix.length + 1);
+      if (rest.includes(':')) return;
+      const ci = Number(rest);
       sel.onchange = (e) => {
         const g = normalizeCondGroup(getCond());
         g.conditions[ci].op = e.target.value;
@@ -434,17 +576,31 @@
       };
     });
     container.querySelectorAll(`[data-cg-val^="${prefix}:"]`).forEach(inp => {
-      const ci = Number(inp.dataset.cgVal.split(':').pop());
+      const rest = inp.dataset.cgVal.slice(prefix.length + 1);
+      if (rest.includes(':')) return;
+      const ci = Number(rest);
       const handler = (e) => {
         const g = normalizeCondGroup(getCond());
+        if (inp.dataset.cgSmart && e.target.value === '__custom__') {
+          const custom = prompt('Enter custom value:', g.conditions[ci].value ?? '');
+          if (custom !== null) {
+            g.conditions[ci].value = custom;
+            setCond(simplifyCondGroup(g));
+          }
+          rerender();
+          return;
+        }
         g.conditions[ci].value = e.target.value;
         setCond(simplifyCondGroup(g));
+        if (inp.tagName === 'SELECT') rerender();
       };
       inp.oninput = handler;
       inp.onchange = handler;
     });
     container.querySelectorAll(`[data-cg-del^="${prefix}:"]`).forEach(btn => {
-      const ci = Number(btn.dataset.cgDel.split(':').pop());
+      const rest = btn.dataset.cgDel.slice(prefix.length + 1);
+      if (rest.includes(':')) return;
+      const ci = Number(rest);
       btn.onclick = () => {
         const g = normalizeCondGroup(getCond());
         g.conditions.splice(ci, 1);
@@ -924,7 +1080,11 @@
                     <label>Attribute</label>
                     <select id="selValAttr">
                       <option value="">Choose attribute…</option>
-                      ${vsAttrs.map(a => `<option value="${esc(a)}" ${vs?.attribute === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
+                      ${vsAttrs.map(a => {
+                        const av = vsEntity?.attr_values?.[a];
+                        const lab = av !== undefined && av !== '' ? `${a} (now: ${av.slice(0, 18)})` : a;
+                        return `<option value="${esc(a)}" ${vs?.attribute === a ? 'selected' : ''}>${esc(lab)}</option>`;
+                      }).join('')}
                       ${vs?.attribute && !vsAttrs.includes(vs.attribute) ? `<option value="${esc(vs.attribute)}" selected>${esc(vs.attribute)}</option>` : ''}
                     </select>
                   </div>
@@ -957,11 +1117,15 @@
           ${blinkIsTpl ? renderTplBanner(`key:${idx}:blink`, 'Blink uses a Jinja template', k.blink) : ''}
         </div>
 
-        <details style="margin-top:8px" ${(k.title || k.subtitle || k.bg_color || k.fg_color) ? 'open' : ''}>
-          <summary>Labels &amp; Custom Colors</summary>
+        <details style="margin-top:8px" ${(k.title || k.subtitle || k.tap_message || k.bg_color || k.fg_color) ? 'open' : ''}>
+          <summary>Labels, Default Tap Message &amp; Custom Colors</summary>
           <div class="grid2" style="margin-top:8px">
             <div class="field"><label>Top Title</label><input id="inpTitle" value="${esc(k.title || '')}" placeholder="Optional header label"></div>
             <div class="field"><label>Bottom Subtitle</label><input id="inpSub" value="${esc(k.subtitle || '')}" placeholder="Optional footer label"></div>
+          </div>
+          <div class="field" style="margin-top:6px">
+            <label>Default Tap Message (shown on lower display if no On Press action overrides it)</label>
+            <input id="inpTapMsg" value="${esc(k.tap_message || '')}" placeholder="e.g. All sensors OK">
           </div>
           <div class="grid2" style="margin-top:6px">
             <div class="field">
@@ -988,8 +1152,10 @@
           <span class="section-title">State Rules (${rules.length})</span>
           <button type="button" class="sm" id="btnAddRule">+ Add Rule</button>
         </div>
-        ${rules.length ? rules.map((r, ri) => `
-          <div class="item-card" data-rule-idx="${ri}">
+        ${rules.length ? rules.map((r, ri) => {
+          const rMatch = evalConditionLocal(r.when);
+          return `
+          <div class="item-card ${rMatch ? 'matched' : ''}" data-rule-idx="${ri}">
             <div class="row between" style="margin-bottom:6px">
               <b style="font-size:12px; color:#cbd5e1">Rule #${ri + 1}</b>
               <div class="row" style="gap:4px">
@@ -1007,14 +1173,18 @@
               <div class="row" style="margin-top:6px">
                 ${iconBtnHtml(r.icon, `data-rule-icon="${ri}"`, 'Override icon')}
                 ${r.icon ? `<button type="button" class="xs ghost" data-rule-clear-icon="${ri}">×</button>` : ''}
-                <input data-rule-val="${ri}" value="${esc(r.value || '')}" placeholder="Override value (optional)" style="flex:1; min-width:120px; padding:5px 8px; font-size:12px">
-                <label class="row" style="gap:5px; font-size:12px; color:var(--muted); margin:0; cursor:pointer">
+                <label class="row" style="gap:5px; font-size:12px; color:var(--muted); margin:0 0 0 auto; cursor:pointer">
                   <input type="checkbox" data-rule-blink="${ri}" ${r.blink ? 'checked' : ''}> Blink
                 </label>
               </div>
+              <div class="grid2" style="margin-top:6px">
+                <div class="field"><label>Override Key Value (optional)</label><input data-rule-val="${ri}" value="${esc(r.value || '')}" placeholder="Leave blank to keep default"></div>
+                <div class="field"><label>Tap Message (optional)</label><input data-rule-tap="${ri}" value="${esc(r.tap_message || '')}" placeholder="Shown on lower display on tap"></div>
+              </div>
             </div>
           </div>
-        `).join('') : '<span class="mut" style="font-size:12px">Change key color, icon, or blinking dynamically based on any Home Assistant entity (evaluated top-to-bottom).</span>'}
+        `;
+        }).join('') : '<span class="mut" style="font-size:12px">Change key color, icon, blinking, or tap message dynamically based on any Home Assistant entity (first matching rule wins).</span>'}
       </div>
 
       <!-- SECTION 3: SUB-ICONS -->
@@ -1087,11 +1257,11 @@
       <div class="tpl-banner" data-tpl-key="${esc(tplKey)}">
         <span>${esc(label)}</span>
         <div class="row" style="gap:5px">
-          <button type="button" class="xs" data-tpl-toggle="${esc(tplKey)}">${open ? 'Hide' : 'Edit Template'}</button>
-          <button type="button" class="xs pri" data-tpl-visual="${esc(tplKey)}">Switch to Visual</button>
+          <button type="button" class="xs" data-tpl-toggle="${esc(tplKey)}">${open ? 'Hide' : 'View / Edit'}</button>
+          <button type="button" class="xs" data-tpl-visual="${esc(tplKey)}" title="Clears this custom template and switches to visual controls">Replace with Visual…</button>
         </div>
       </div>
-      ${open ? `<textarea class="mono" rows="3" data-tpl-edit="${esc(tplKey)}">${esc(rawVal ?? '')}</textarea>` : ''}
+      ${open ? `<textarea class="mono" rows="4" data-tpl-edit="${esc(tplKey)}">${esc(rawVal ?? '')}</textarea>` : ''}
     `;
   }
 
@@ -1184,6 +1354,7 @@
     if ($('chkBlink')) $('chkBlink').onchange = (e) => { k.blink = e.target.checked; setKeyObj(idx, k); };
     if ($('inpTitle')) $('inpTitle').oninput = (e) => { if (e.target.value) k.title = e.target.value; else delete k.title; setKeyObj(idx, k); };
     if ($('inpSub')) $('inpSub').oninput = (e) => { if (e.target.value) k.subtitle = e.target.value; else delete k.subtitle; setKeyObj(idx, k); };
+    if ($('inpTapMsg')) $('inpTapMsg').oninput = (e) => { if (e.target.value) k.tap_message = e.target.value; else delete k.tap_message; setKeyObj(idx, k); };
 
     // Key color overrides
     const wireKeyColor = (prefix, field, clearBtnId) => {
@@ -1203,6 +1374,7 @@
     });
     body.querySelectorAll('[data-tpl-visual]').forEach(b => {
       b.onclick = () => {
+        if (!confirm('Replace this custom Jinja template with fresh visual controls? (Your saved YAML is unchanged until you click Save & Push.)')) return;
         const tk = b.dataset.tplVisual;
         if (tk.endsWith(':icon')) k.icon = 'mdi:circle-outline';
         else if (tk.endsWith(':sev')) k.severity = 'ok';
@@ -1253,6 +1425,8 @@
       if (clrIc) clrIc.onclick = () => { delete r.icon; setKeyObj(idx, k); rerender(); };
       const valInp = body.querySelector(`[data-rule-val="${ri}"]`);
       if (valInp) valInp.oninput = (e) => { if (e.target.value) r.value = e.target.value; else delete r.value; setKeyObj(idx, k); };
+      const tapInp = body.querySelector(`[data-rule-tap="${ri}"]`);
+      if (tapInp) tapInp.oninput = (e) => { if (e.target.value) r.tap_message = e.target.value; else delete r.tap_message; setKeyObj(idx, k); };
       const blkChk = body.querySelector(`[data-rule-blink="${ri}"]`);
       if (blkChk) blkChk.onchange = (e) => { if (e.target.checked) r.blink = true; else delete r.blink; setKeyObj(idx, k); };
     });
@@ -1358,6 +1532,14 @@
                 <div class="field"><label>Pending Text</label><input data-pf="value" value="${esc(pend.value || '')}" placeholder="e.g. Locking…"></div>
                 <div class="field"><label>Timeout (s)</label><input data-pf="seconds" type="number" min="2" max="120" value="${esc(pend.seconds ?? 30)}"></div>
               </div>
+              <div class="field" style="margin-top:6px">
+                <label>Pending Toast (optional)</label>
+                <input data-pf="toast" value="${esc(pend.toast || '')}" placeholder="e.g. Locking…">
+              </div>
+              <div class="field" style="margin-top:6px">
+                <label>Clear Pending Early When Entity Changes (optional)</label>
+                ${entityBtnHtml((pend.clear_on_change || [])[0] || '', 'Choose watched entity…', `data-pend-watch="${kind}:${i}"`)}
+              </div>
               <div class="row between" style="margin-top:6px">
                 ${iconBtnHtml(pend.icon, `data-pend-icon="${kind}:${i}"`, 'Pending icon')}
                 ${sevBarHtml(pend.severity || 'info', `data-pend-sev="${kind}:${i}"`)}
@@ -1429,6 +1611,7 @@
       }
 
       const normType = (t === 'deck.set_page' || t === 'deck.next_page' || t === 'deck.prev_page') ? 'deck.page' : t;
+      const hasWhen = Boolean(a.when && typeof a.when === 'object');
       return `
         <div class="item-card" data-act-kind="${kind}" data-act-idx="${i}">
           <div class="row between">
@@ -1440,8 +1623,14 @@
               <option value="deck.cycle_brightness" ${normType === 'deck.cycle_brightness' ? 'selected' : ''}>Cycle Brightness</option>
               <option value="deck.sleep" ${normType === 'deck.sleep' ? 'selected' : ''}>Sleep Display</option>
             </select>
-            <button type="button" class="xs bad act-del">Remove</button>
+            <div class="row" style="gap:8px">
+              <label class="row" style="gap:4px; font-size:11.5px; color:var(--muted); margin:0; cursor:pointer">
+                <input type="checkbox" data-act-when-tog="${kind}:${i}" ${hasWhen ? 'checked' : ''}> Only when…
+              </label>
+              <button type="button" class="xs bad act-del">Remove</button>
+            </div>
           </div>
+          ${hasWhen ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">${renderConditionGroupHtml(a.when, `act_${kind}_${i}`)}</div>` : ''}
           ${inner}
         </div>
       `;
@@ -1476,6 +1665,17 @@
         setKeyObj(keyIdx, k);
         rerender();
       };
+
+      // Optional condition on action
+      const whenTog = box.querySelector(`[data-act-when-tog="${kind}:${i}"]`);
+      if (whenTog) whenTog.onchange = (e) => {
+        if (e.target.checked) act.when = { entity: '', op: 'eq', value: 'on' };
+        else delete act.when;
+        setKeyObj(keyIdx, k); rerender();
+      };
+      if (act.when && typeof act.when === 'object') {
+        wireConditionGroup(box, `act_${kind}_${i}`, () => act.when, (nc) => { act.when = nc; setKeyObj(keyIdx, k); }, rerender);
+      }
 
       // Service picker
       const svcBtn = box.querySelector(`[data-act-svc="${kind}:${i}"]`);
@@ -1551,6 +1751,14 @@
       if (pSevBar) pSevBar.querySelectorAll('.sev-btn').forEach(b => {
         b.onclick = () => { act.pending.severity = b.dataset.sev; setKeyObj(keyIdx, k); rerender(); };
       });
+      const pWatchBtn = box.querySelector(`[data-pend-watch="${kind}:${i}"]`);
+      if (pWatchBtn) pWatchBtn.onclick = () => openEntityPicker((act.pending?.clear_on_change || [])[0] || '', {
+        onSelect: (eid) => {
+          act.pending = act.pending || {};
+          if (eid) act.pending.clear_on_change = [eid]; else delete act.pending.clear_on_change;
+          setKeyObj(keyIdx, k); rerender();
+        },
+      });
 
       // Climate entity picker
       const climBtn = box.querySelector(`[data-clim-ent="${kind}:${i}"]`);
@@ -1588,7 +1796,10 @@
       const tplTog = box.querySelector(`[data-tpl-toggle="${actTplKey}"]`);
       if (tplTog) tplTog.onclick = () => { state.expandedTpl[actTplKey] = !state.expandedTpl[actTplKey]; rerender(); };
       const tplVis = box.querySelector(`[data-tpl-visual="${actTplKey}"]`);
-      if (tplVis) tplVis.onclick = () => { act.message = ''; setKeyObj(keyIdx, k); rerender(); };
+      if (tplVis) tplVis.onclick = () => {
+        if (!confirm('Replace this custom Jinja template with fresh visual controls?')) return;
+        act.message = ''; setKeyObj(keyIdx, k); rerender();
+      };
       const tplEd = box.querySelector(`[data-tpl-edit="${actTplKey}"]`);
       if (tplEd) tplEd.oninput = (e) => { act.message = e.target.value; setKeyObj(keyIdx, k); };
 
@@ -1655,8 +1866,9 @@
           </div>
           ${rules.length ? rules.map((r, ri) => {
             const msgMode = r.text_from_summary ? 'summary' : (r.text_from_entity ? 'entity' : 'literal');
+            const rMatch = evalConditionLocal(r.when);
             return `
-              <div class="item-card">
+              <div class="item-card ${rMatch ? 'matched' : ''}">
                 <div class="row between" style="margin-bottom:6px">
                   <b style="font-size:12px">Priority #${ri + 1}</b>
                   <div class="row" style="gap:4px">
@@ -1708,6 +1920,7 @@
     if (barIsTpl) {
       body.querySelector('[data-tpl-toggle="infobar:tpl"]').onclick = () => { state.expandedTpl['infobar:tpl'] = !state.expandedTpl['infobar:tpl']; rerender(); };
       body.querySelector('[data-tpl-visual="infobar:tpl"]').onclick = () => {
+        if (!confirm('Replace the custom Jinja templates on the lower display with fresh visual priority rules?')) return;
         delete bar.severity; delete bar.center;
         bar.default_severity = 'ok'; bar.default_center = 'All OK'; bar.rules = [];
         syncParsedToYaml(); rerender();
@@ -1774,7 +1987,10 @@
 
     if (ledsIsTpl) {
       body.querySelector('[data-tpl-toggle="leds:tpl"]').onclick = () => { state.expandedTpl['leds:tpl'] = !state.expandedTpl['leds:tpl']; rerender(); };
-      body.querySelector('[data-tpl-visual="leds:tpl"]').onclick = () => { delete leds.severity; syncParsedToYaml(); rerender(); };
+      body.querySelector('[data-tpl-visual="leds:tpl"]').onclick = () => {
+        if (!confirm('Replace the Touch LEDs template with visual controls (Match Lower Display)?')) return;
+        delete leds.severity; syncParsedToYaml(); rerender();
+      };
       const ta = body.querySelector('[data-tpl-edit="leds:tpl"]');
       if (ta) ta.oninput = (e) => { leds.severity = e.target.value; syncParsedToYaml(); };
     } else {
@@ -1874,6 +2090,7 @@
     if (nightIsTpl) {
       body.querySelector('[data-tpl-toggle="deck:night"]').onclick = () => { state.expandedTpl['deck:night'] = !state.expandedTpl['deck:night']; rerender(); };
       body.querySelector('[data-tpl-visual="deck:night"]').onclick = () => {
+        if (!confirm('Replace the Night Mode template with visual conditions?')) return;
         delete d.night_mode;
         d.night_mode_when = { match: 'all', conditions: [{ entity: 'sun.sun', op: 'eq', value: 'below_horizon' }] };
         syncParsedToYaml(); rerender();

@@ -146,6 +146,9 @@ class DeckPreviewer:
                     "severity": res["severity"],
                     "blink": res["blink"],
                     "sub_icons": len(res["sub_icons"] or []),
+                    "tap_message": res.get("tap_message") or "",
+                    "matched_rule_idx": res.get("matched_rule_idx"),
+                    "sub_icon_matches": res.get("sub_icon_matches") or [],
                 },
             ))
 
@@ -202,7 +205,13 @@ class DeckPreviewer:
             "keys": keys_out,
             "infobar": {
                 "image": self._png_b64(bar_img),
-                "evaluated": {"center": bar_center, "left": bar_left, "right": bar_right, "severity": bar_sev},
+                "evaluated": {
+                    "center": bar_center,
+                    "left": bar_left,
+                    "right": bar_right,
+                    "severity": bar_sev,
+                    "matched_rule_idx": bar_res.get("matched_rule_idx"),
+                },
             },
             "touch_leds": {"rgb": [r, g, b], "hex": f"#{r:02x}{g:02x}{b:02x}", "severity": led_sev},
         }

@@ -114,6 +114,12 @@ def eval_condition(cond: Any, states_map: dict[str, dict[str, Any]]) -> bool:
         else:
             allowed = {p.strip().lower() for p in expected_s.split(",") if p.strip()}
         return actual_s.lower() in allowed
+    if op == "not_in":
+        if isinstance(expected, (list, tuple, set)):
+            allowed = {str(x).strip().lower() for x in expected}
+        else:
+            allowed = {p.strip().lower() for p in expected_s.split(",") if p.strip()}
+        return actual_s.lower() not in allowed
     if op == "contains":
         return expected_s.lower() in actual_s.lower()
 
@@ -185,13 +191,16 @@ def resolve_key_fields(
 ) -> dict[str, Any]:
     """Evaluate all display fields of a key (declarative rules + optional Jinja fallback)."""
     summary_eid = str(kcfg.get("summary_entity") or "").strip()
+    summary_msg = ""
     if summary_eid:
-        s_sev, s_icon, _ = parse_summary_entity(summary_eid, states_map)
+        s_sev, s_icon, summary_msg = parse_summary_entity(summary_eid, states_map)
         severity = s_sev
         icon = s_icon
     else:
         severity = normalize_severity(_rstr(engine, kcfg.get("severity", "off"), ctx), default="off")
         icon = _rstr(engine, kcfg.get("icon", ""), ctx).strip()
+
+    tap_message = _rstr(engine, kcfg.get("tap_message", ""), ctx) or summary_msg
 
     title = _rstr(engine, kcfg.get("title", ""), ctx)
     subtitle = _rstr(engine, kcfg.get("subtitle", ""), ctx)
@@ -214,14 +223,16 @@ def resolve_key_fields(
         blink = severity == "crit"
 
     # Evaluate ordered declarative state rules (first matching rule wins)
+    matched_rule_idx: int | None = None
     rules = kcfg.get("rules")
     if isinstance(rules, list):
-        for rule in rules:
+        for r_idx, rule in enumerate(rules):
             if not isinstance(rule, dict):
                 continue
             when = rule.get("when")
             if when and not eval_condition(when, states_map):
                 continue
+            matched_rule_idx = r_idx
             if rule.get("severity"):
                 severity = normalize_severity(rule["severity"], default=severity)
                 if "blink" not in rule:
@@ -229,11 +240,13 @@ def resolve_key_fields(
             if rule.get("icon"):
                 icon = str(rule["icon"]).strip()
             if rule.get("value") is not None and rule.get("value") != "":
-                value = str(rule["value"])
+                value = _rstr(engine, rule["value"], ctx)
             if rule.get("title") is not None and rule.get("title") != "":
-                title = str(rule["title"])
+                title = _rstr(engine, rule["title"], ctx)
             if rule.get("subtitle") is not None and rule.get("subtitle") != "":
-                subtitle = str(rule["subtitle"])
+                subtitle = _rstr(engine, rule["subtitle"], ctx)
+            if rule.get("tap_message") is not None and rule.get("tap_message") != "":
+                tap_message = _rstr(engine, rule["tap_message"], ctx)
             if "blink" in rule and rule.get("blink") is not None:
                 blink = _is_truthy(rule["blink"])
             if rule.get("bg_color"):
@@ -246,6 +259,7 @@ def resolve_key_fields(
 
     # Evaluate sub_icons (supports declarative `when` + `active_color` OR Jinja `color`)
     sub_icons: list[tuple[str, str | None]] | None = None
+    sub_icon_matches: list[bool] = []
     if isinstance(kcfg.get("sub_icons"), list):
         parsed: list[tuple[str, str | None]] = []
         for item in kcfg["sub_icons"]:
@@ -256,8 +270,10 @@ def resolve_key_fields(
                 continue
             if isinstance(item.get("when"), dict) and item.get("active_color"):
                 matched = eval_condition(item["when"], states_map)
+                sub_icon_matches.append(matched)
                 col = str(item["active_color"]).strip() if matched else (str(item.get("color") or "#475569").strip() or None)
             else:
+                sub_icon_matches.append(False)
                 col = _rstr(engine, item.get("color", ""), ctx).strip() or None
             parsed.append((ic, col))
         if parsed:
@@ -288,6 +304,9 @@ def resolve_key_fields(
         "accent_color": accent_color,
         "progress": prog_val,
         "blink": blink,
+        "tap_message": tap_message,
+        "matched_rule_idx": matched_rule_idx,
+        "sub_icon_matches": sub_icon_matches,
     }
 
 
@@ -296,11 +315,11 @@ def resolve_infobar_fields(
     states_map: dict[str, dict[str, Any]],
     engine: TemplateEngine,
     ctx: dict[str, Any],
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Evaluate infobar severity & text (supports ordered declarative rules OR Jinja strings)."""
     rules = bar_cfg.get("rules")
     if isinstance(rules, list) and rules:
-        for rule in rules:
+        for r_idx, rule in enumerate(rules):
             if not isinstance(rule, dict):
                 continue
             when = rule.get("when")
@@ -321,12 +340,14 @@ def resolve_infobar_fields(
                 "center": center,
                 "left": _rstr(engine, rule.get("left", ""), ctx),
                 "right": _rstr(engine, rule.get("right", ""), ctx),
+                "matched_rule_idx": r_idx,
             }
         return {
             "severity": normalize_severity(bar_cfg.get("default_severity", bar_cfg.get("severity", "ok")), default="ok"),
             "center": _rstr(engine, bar_cfg.get("default_center", bar_cfg.get("center", "")), ctx),
             "left": _rstr(engine, bar_cfg.get("default_left", bar_cfg.get("left", "")), ctx),
             "right": _rstr(engine, bar_cfg.get("default_right", bar_cfg.get("right", "")), ctx),
+            "matched_rule_idx": None,
         }
 
     return {
@@ -334,6 +355,7 @@ def resolve_infobar_fields(
         "center": _rstr(engine, bar_cfg.get("center", ""), ctx),
         "left": _rstr(engine, bar_cfg.get("left", ""), ctx),
         "right": _rstr(engine, bar_cfg.get("right", ""), ctx),
+        "matched_rule_idx": None,
     }
 
 

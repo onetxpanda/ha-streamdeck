@@ -17,6 +17,7 @@ import yaml
 
 from .deck_driver import NeoDriver
 from .declarative import (
+    eval_condition,
     parse_summary_entity,
     resolve_infobar_fields,
     resolve_key_fields,
@@ -1017,6 +1018,9 @@ class HADeckApp:
         for act in actions:
             if not isinstance(act, dict):
                 continue
+            if isinstance(act.get("when"), dict):
+                if not eval_condition(act["when"], self.ha.states if self.ha else {}):
+                    continue
             kind = str(act.get("action") or "").strip().lower()
             if kind == "ha.call_service":
                 if not self.ha or not self.ha.is_live:
@@ -1212,6 +1216,11 @@ class HADeckApp:
                 return
             if kcfg.get("on_press"):
                 await self._run_actions(kcfg.get("on_press"), self._make_ctx(), key_idx=key_idx)
+            else:
+                ctx = self._make_ctx()
+                resolved = resolve_key_fields(kcfg, self.ha.states if self.ha else {}, self.engine, ctx)
+                if resolved.get("tap_message"):
+                    self.show_toast(resolved["tap_message"], float(kcfg.get("tap_message_seconds", 4.5)))
 
     async def _watch_files_loop(self) -> None:
         """Standalone-only local config.yaml hot reload (unused in hub-managed mode)."""
