@@ -1266,7 +1266,7 @@ class HADeckApp:
         last_wd = 0.0
         was_toast = False
         while not self._stop.is_set():
-            await asyncio.sleep(0.22 if self._is_connecting() else 0.75)
+            await asyncio.sleep(0.08 if self._is_connecting() else 0.75)
             now_m = time.monotonic()
 
             # Pet systemd watchdog every ~4s only if render loop is not stuck
