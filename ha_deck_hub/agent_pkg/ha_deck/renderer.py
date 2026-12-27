@@ -782,20 +782,20 @@ class NeoRenderer:
             center_w = 146
             if spec.adjust_label:
                 adj_lbl = _capitalize_words(spec.adjust_label)
-                lf = self._fit_font(draw, adj_lbl, center_w, 13, 10, bold=True)
+                lf = self._font(13, bold=True)
                 lbl = self._truncate(draw, adj_lbl, lf, center_w)
                 draw.text((center_x, 16), lbl, font=lf, fill=(186, 210, 235), anchor="mm")
             if spec.adjust_value:
-                vf = self._fit_font(draw, spec.adjust_value, center_w, 23, 14, bold=True)
+                vf = self._font(20, bold=True)
                 val = self._truncate(draw, spec.adjust_value, vf, center_w)
                 draw.text((center_x, 38), val, font=vf, fill=(255, 255, 255), anchor="mm")
             return img
 
-        # Single-line full-height centered mode (toast, or when left & right are omitted)
+        # Single-line full-height centered mode (fixed font size; truncates cleanly if longer)
         single_text = _capitalize_words(spec.toast or (spec.center if (not spec.left and not spec.right) else ""))
         if single_text:
             y_center = (INFOBAR_HEIGHT // 2) - (5 if spec.page_count > 1 else 0)
-            tf = self._fit_font(draw, single_text, INFOBAR_WIDTH - 36, 22, 11, bold=True)
+            tf = self._font(16, bold=True)
             msg = self._truncate(draw, single_text, tf, INFOBAR_WIDTH - 36)
             if spec.toast:
                 text_color = (230, 236, 244) if night_mode else (255, 255, 255)
@@ -807,14 +807,12 @@ class NeoRenderer:
         else:
             # Multi-slot mode (left + right pill + center line) when explicitly configured
             if spec.left:
-                ltxt = _capitalize_words(spec.left)
-                lf = self._fit_font(draw, ltxt, 110, 17, 12, bold=True)
-                draw.text((12, 15), ltxt, font=lf, fill=(240, 244, 248), anchor="lm")
+                ltxt = self._truncate(draw, _capitalize_words(spec.left), self._font(14, bold=True), 110)
+                draw.text((12, 15), ltxt, font=self._font(14, bold=True), fill=(240, 244, 248), anchor="lm")
 
             if spec.right:
-                rraw = _capitalize_words(spec.right)
-                rf = self._fit_font(draw, rraw, 116, 13, 10, bold=True)
-                rtxt = self._truncate(draw, rraw, rf, 116)
+                rf = self._font(12, bold=True)
+                rtxt = self._truncate(draw, _capitalize_words(spec.right), rf, 116)
                 bbox = draw.textbbox((0, 0), rtxt, font=rf)
                 tw = bbox[2] - bbox[0]
                 pill_x1 = INFOBAR_WIDTH - 10
@@ -824,7 +822,7 @@ class NeoRenderer:
 
             mid_text = _capitalize_words(spec.center or spec.page_name)
             if mid_text:
-                mf = self._fit_font(draw, mid_text, INFOBAR_WIDTH - 24, 13, 10, bold=False)
+                mf = self._font(12, bold=False)
                 mid_line = self._truncate(draw, mid_text, mf, INFOBAR_WIDTH - 24)
                 mid_color = theme["accent"] if spec.severity in ("warn", "crit") else (196, 206, 220)
                 draw.text((INFOBAR_WIDTH // 2, 36), mid_line, font=mf, fill=mid_color, anchor="mm")
